@@ -46,6 +46,8 @@ import MyPicksDesktop from "./v3/MyPicksDesktop.jsx";
 import ReadPanel from "./v3/ReadPanel.jsx";
 import PropAnalysis from "./v3/PropAnalysis.jsx";
 import VsDefense from "./v3/VsDefense.jsx";
+import StressTest from "./v3/StressTest.jsx";
+import { stressTest } from "./lib/stressTest.js";
 import OpportunityShare from "./v3/OpportunityShare.jsx";
 import { fetchTeamLineHistory } from "./lib/gameLines.js";
 import { fetchBookMilestones, bookPriceForOver } from "./lib/espnProps.js";
@@ -3140,6 +3142,10 @@ function NBAPropsPage({ jumpTo, dataVersion, pickIds, onTogglePick, watchIds, on
   // put up and his own season average beside it (VsDefense). Off the logs the
   // feed already loads; a player with under five games this season is left
   // out, because his "average" is not one yet.
+  // STRESS TEST: the line's record on cold, low-shot and blowout nights,
+  // across both seasons and every minute played (lib/stressTest.js).
+  const v3Stress = isBinary ? null
+    : stressTest(logGames, (g) => statValue(g, market, rebSplit), Number(v2LiveLine), gameCtx);
   const v3VsDef = (() => {
     if (!player || !gameOppAbbr || market === "dd" || market === "td") return null;
     const season = currentNBASeason();
@@ -3288,6 +3294,9 @@ function NBAPropsPage({ jumpTo, dataVersion, pickIds, onTogglePick, watchIds, on
       extraBlocks={
         <>
           <PropAnalysis facts={v3Facts} subtitle={`${marketLabel} · line ${v2LiveLine}`} ai={player ? { sport: "nba", player: player.name, team: player.team, market: String(marketLabel || "") } : null} />
+          {v3Stress && (
+            <StressTest result={v3Stress} marketShort={NBA_MARKET_SHORT[market] || String(marketLabel || "")} isPhone={isNarrow} />
+          )}
           {v3VsDef && (
             <VsDefense
               sport="nba" opp={gameOppAbbr} marketShort={NBA_MARKET_SHORT[market] || String(marketLabel || "")}
