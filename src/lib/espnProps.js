@@ -90,3 +90,26 @@ export function bookPriceForOver(milestones, espnId, market, line) {
   const prob = a < 0 ? -a / (-a + 100) : 100 / (a + 100);
   return { american: a, prob, label: `${need}+`, book: m.book };
 }
+
+// When the book has not posted the exact rung, its closest priced one: the
+// feed's lines are set from the player's own log, so 23+ is often missing
+// while 20+ and 25+ are there. Close means within a rung or two (15% of the
+// line, at least one); the label always names the rung actually priced, so a
+// reader never takes it for the row's own line. Lower rung wins a tie.
+export function nearestBookOver(milestones, espnId, market, line) {
+  if (!milestones || !espnId || !Number.isFinite(line)) return null;
+  const list = ((milestones[String(espnId)] || {})[market] || []).filter((x) => x.american != null);
+  if (!list.length) return null;
+  const need = Math.floor(line) + 1;
+  const reach = Math.max(1, Math.round(need * 0.15));
+  let best = null;
+  list.forEach((x) => {
+    const d = Math.abs(x.at - need);
+    if (d === 0 || d > reach) return;
+    if (!best || d < best.d || (d === best.d && x.at < best.x.at)) best = { x, d };
+  });
+  if (!best) return null;
+  const a = best.x.american;
+  const prob = a < 0 ? -a / (-a + 100) : 100 / (a + 100);
+  return { american: a, prob, label: `${best.x.at}+`, at: best.x.at, book: best.x.book };
+}

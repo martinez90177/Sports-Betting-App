@@ -482,6 +482,14 @@ function FeedCard({ r, sport, sampleWindow, open, onToggle, rateColor, onOpenPro
               {`DK ${formatOdds(r.book.american)}`}
             </span>
           )}
+          {!r.book && r.bookNear && (
+            <span
+              title={`DraftKings has not priced this exact line. Its nearest rung is ${r.bookNear.label} at ${formatOdds(r.bookNear.american)}.`}
+              style={{ fontFamily: MONO, fontSize: 10, fontWeight: 600, whiteSpace: "nowrap", color: "var(--dim)" }}
+            >
+              {`DK ${r.bookNear.label} ${formatOdds(r.bookNear.american)}`}
+            </span>
+          )}
         </div>
       </div>
 

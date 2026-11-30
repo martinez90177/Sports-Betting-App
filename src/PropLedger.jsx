@@ -52,9 +52,10 @@ import ScorecardPage from "./ScorecardPage.jsx";
 import StressTest from "./v3/StressTest.jsx";
 import { stressTest } from "./lib/stressTest.js";
 import { stressTestNFL } from "./lib/stressTestNFL.js";
+import { isMainMarketRow } from "./lib/mainMarkets.js";
 import OpportunityShare from "./v3/OpportunityShare.jsx";
 import { fetchTeamLineHistory } from "./lib/gameLines.js";
-import { fetchBookMilestones, bookPriceForOver } from "./lib/espnProps.js";
+import { fetchBookMilestones, bookPriceForOver, nearestBookOver } from "./lib/espnProps.js";
 import { buildPropFacts } from "./lib/propFacts.js";
 import useMyPicks from "./v3/useMyPicks.js";
 import V3Shell, { SlipDock } from "./v3/Shell.jsx";
@@ -19158,6 +19159,14 @@ const FeedRow = React.memo(function FeedRow({ r, sport, status, sampleWindow, mi
             </span>
           );
         })()}
+        {!r.book && r.bookNear && (
+          <span
+            title={`DraftKings has not priced this exact line. Its nearest rung is ${r.bookNear.label} at ${formatOdds(r.bookNear.american)}.`}
+            style={{ whiteSpace: "nowrap", fontWeight: 600, fontSize: "0.86em", color: "var(--dim)" }}
+          >
+            DK {r.bookNear.label} {formatOdds(r.bookNear.american)}
+          </span>
+        )}
         {/* Read-only, so a pill -- the handoff reserves full pills for badges
             and rounded rectangles for anything pressable. Frame 1c badges its
             slip legs MAIN and ALT; only ALT is drawn here, because on a list
@@ -22494,7 +22503,11 @@ function PropFeedPage({ onOpenProp, pickIds, onTogglePick, nflDataVersion, wnbaD
     const id = feedRowEventId(sport, r);
     const m = id ? bookByEvent[id] : null;
     const book = m ? bookPriceForOver(m, r.espnId, r.marketId, Number(r.line)) : null;
-    return book ? { ...r, book } : r;
+    if (book) return { ...r, book };
+    // No exact rung: show the nearest one DraftKings did price, under its own
+    // label. It never feeds the value sort, which needs the row's own line.
+    const bookNear = m ? nearestBookOver(m, r.espnId, r.marketId, Number(r.line)) : null;
+    return bookNear ? { ...r, bookNear } : r;
   }), [filteredRows, bookByEvent, sport]);
 
   const sortedRows = useMemo(() => {
@@ -27202,6 +27215,9 @@ export default function PropLedger() {
     if (boardSport === "mlb") return boardRows;
     const basketball = boardSport === "nba" || boardSport === "wnba";
     const kept = boardRows.filter((r) => {
+      // Side markets (longest plays, kickers, stocks, double-doubles) stay on
+      // the Prop Feed; see lib/mainMarkets.js.
+      if (!isMainMarketRow(boardSport, r)) return false;
       if (r.isBinary) return true;
       const line = Number(r.line);
       if (basketball && line <= 0.5) return false;
@@ -27232,6 +27248,10 @@ export default function PropLedger() {
       return { ...r, featured: r.role != null && c != null && r.role >= c };
     });
   }, [boardRows, boardSport]);
+
+  // Findings reads the board's own shortlist: main markets, main players
+  // marked (featured), bottom-of-ladder lines gone. Baseball keeps every row.
+  const findingsRows = boardPageRows;
 
   // The track record above the board: the whole league's log, not tonight's
   // slate, replayed over the last week (see feedTrackRecord).
@@ -28038,7 +28058,7 @@ export default function PropLedger() {
         >
         <LazyPane minHeight={400}>
           <FindingsPage
-            rows={boardRows}
+            rows={findingsRows}
             sport={boardSport}
             sports={FEED_SPORTS}
             onSetSport={setBoardSport}

@@ -159,6 +159,10 @@ function findingsForRow(row, sport) {
       playerId: row.playerId,
       marketId: row.marketId,
       status: row.status,
+      // The board's main-player band (top 40% of workload at his position in
+      // this market). Findings rank these first, so a backup's five-game
+      // home split cannot open the page.
+      featured: !!row.featured,
       sentence: f.sentence,
       split: f.split,
       streakLabel: f.streakLabel,
@@ -309,8 +313,9 @@ export function filterFindings(findings, { split, side, hideStructural, sort }) 
   if (side === "Under") list = list.filter((f) => f.rate < 0.5);
 
   const sorted = [...list];
-  if (sort === "streak") sorted.sort((a, b) => (b.streak - a.streak) || (b.strength - a.strength));
-  else if (sort === "sample") sorted.sort((a, b) => (b.n - a.n) || (b.strength - a.strength));
-  else sorted.sort((a, b) => b.strength - a.strength);
+  const main = (a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0);
+  if (sort === "streak") sorted.sort((a, b) => main(a, b) || (b.streak - a.streak) || (b.strength - a.strength));
+  else if (sort === "sample") sorted.sort((a, b) => main(a, b) || (b.n - a.n) || (b.strength - a.strength));
+  else sorted.sort((a, b) => main(a, b) || b.strength - a.strength);
   return sorted;
 }
