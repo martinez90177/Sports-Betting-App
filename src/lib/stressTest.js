@@ -80,5 +80,24 @@ export function stressTest(games, valueOf, line, ctx = null) {
   const untested = gated.filter((t) => t.status === "untested");
   const verdict = failed.length ? "fail" : untested.length === gated.length ? "untested" : "pass";
 
-  return { all: record(played, valueOf, line), tests, failed, untested, verdict, line };
+  return { all: record(played, valueOf, line), tests, failed, untested, verdict, line, cushion: cushion(played, valueOf, line) };
+}
+
+// Floor and cushion over his last 10: the worst nights, how many finished
+// within two of the line either way (sweats), the typical margin, and a rung
+// sized about three under the floor -- the size that has held up on slips.
+const NEAR = 2;
+export function cushion(played, valueOf, line) {
+  const last = played.slice(-10).map(valueOf).filter(Number.isFinite);
+  if (last.length < 5) return null;
+  const sorted = last.slice().sort((a, b) => a - b);
+  const margins = last.map((v) => v - line).sort((a, b) => a - b);
+  const mid = margins.length / 2;
+  const median = margins.length % 2 ? margins[Math.floor(mid)] : (margins[mid - 1] + margins[mid]) / 2;
+  const rung = Math.floor(sorted[0] - 3) - 0.5;
+  return {
+    n: last.length, floor: sorted[0], second: sorted[1],
+    near: last.filter((v) => Math.abs(v - line) <= NEAR).length,
+    median, rung: rung > 0 ? rung : null,
+  };
 }

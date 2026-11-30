@@ -37,6 +37,27 @@ function headline(res, marketShort) {
   };
 }
 
+const fmt = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+function Cushion({ c, line, isPhone }) {
+  const cells = [
+    { k: "Worst of last " + c.n, v: `${fmt(c.floor)} · ${fmt(c.second)}`, sub: "lowest two nights", color: c.floor > line ? "var(--pos)" : "var(--text)" },
+    { k: "Sweats", v: `${c.near} of ${c.n}`, sub: "finished within 2 of the line", color: c.near >= 3 ? "var(--neg)" : "var(--text)" },
+    { k: "Typical margin", v: `${c.median > 0 ? "+" : c.median < 0 ? "−" : ""}${fmt(Math.abs(c.median))}`, sub: "middle night vs the line", color: c.median > 0 ? "var(--pos)" : "var(--neg)" },
+    { k: "Cushion rung", v: c.rung != null ? `${fmt(c.rung)}` : "—", sub: "about 3 under his floor", color: "var(--text)" },
+  ];
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: isPhone ? "1fr 1fr" : "repeat(4, 1fr)", gap: 8 }}>
+      {cells.map((x) => (
+        <div key={x.k} style={{ background: "var(--bg)", border: "1px solid var(--line)", borderRadius: 9, padding: "8px 10px", display: "flex", flexDirection: "column", gap: 2 }}>
+          <span style={{ fontSize: 11, fontWeight: 600, color: "var(--dim)" }}>{x.k}</span>
+          <span style={{ fontSize: 17, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: x.color }}>{x.v}</span>
+          <span style={{ fontSize: 11, color: "var(--dim)" }}>{x.sub}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function StressTest({ result, marketShort, isPhone = false }) {
   if (!result) return null;
   const h = headline(result, marketShort);
@@ -51,6 +72,8 @@ export default function StressTest({ result, marketShort, isPhone = false }) {
         <span style={{ fontSize: 18, fontWeight: 700, color: h.color }}>{h.text}</span>
         <span style={{ fontSize: 12.5, color: "var(--text-2)" }}>{h.sub}</span>
       </div>
+
+      {result.cushion && <Cushion c={result.cushion} line={result.line} isPhone={isPhone} />}
 
       <div style={{ display: "flex", flexDirection: "column" }}>
         {result.tests.map((t) => {

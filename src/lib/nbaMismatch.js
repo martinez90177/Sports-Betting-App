@@ -65,8 +65,22 @@ export function pickDefenseSeason(players, currentSeason) {
 // the 20-game floor, counted nobody, and the page said "still loading" from
 // mid-November on. The current season takes the same floor as the switch.
 export const MIN_GAMES_CURRENT = GAMES_NEEDED - 2;
-export function buildNbaDefense(players, season, minGames = MIN_GAMES) {
+// lastN: count only each defence's last N games (its form now), still graded
+// against each player's own full-season average. A defence that got a starter
+// back, or lost one, shows up here weeks before its season rank moves.
+export const RECENT_GAMES = 5;
+const RECENT_SAMPLE = 12;
+export function buildNbaDefense(players, season, minGames = MIN_GAMES, { lastN = null } = {}) {
   const acc = {};
+  let keep = null;
+  if (lastN) {
+    const dates = {};
+    players.forEach((p) => (p.games || []).forEach((g) => {
+      if (g.season === season && regular(g)) (dates[g.opp] = dates[g.opp] || new Set()).add(g.date);
+    }));
+    keep = {};
+    Object.entries(dates).forEach(([t, set]) => { keep[t] = new Set([...set].sort().slice(-lastN)); });
+  }
   let playerGames = 0;
   let used = 0;
   players.forEach((p) => {
@@ -79,6 +93,7 @@ export function buildNbaDefense(players, season, minGames = MIN_GAMES) {
     NBA_MISMATCH_STATS.forEach((s) => {
       const base = games.reduce((a, g) => a + s.get(g), 0) / games.length;
       games.forEach((g) => {
+        if (keep && !(keep[g.opp] && keep[g.opp].has(g.date))) return;
         const cell = ((acc[g.opp] = acc[g.opp] || {})[grp] = acc[g.opp][grp] || {});
         const c = (cell[s.id] = cell[s.id] || { sum: 0, n: 0 });
         c.sum += s.get(g) - base;
@@ -93,7 +108,7 @@ export function buildNbaDefense(players, season, minGames = MIN_GAMES) {
   NBA_GROUPS.forEach((grp) => NBA_MISMATCH_STATS.forEach((s) => {
     const list = Object.entries(acc)
       .map(([team, byGrp]) => ({ team, c: byGrp[grp.id]?.[s.id] }))
-      .filter((x) => x.c && x.c.n >= MIN_SAMPLE)
+      .filter((x) => x.c && x.c.n >= (lastN ? RECENT_SAMPLE : MIN_SAMPLE))
       .map((x) => ({ team: x.team, delta: x.c.sum / x.c.n, n: x.c.n }))
       .sort((a, b) => a.delta - b.delta);
     list.forEach((x, i) => {
@@ -101,7 +116,7 @@ export function buildNbaDefense(players, season, minGames = MIN_GAMES) {
         { rank: i + 1, of: list.length, delta: x.delta, n: x.n };
     });
   }));
-  return { ranks, season, playerGames, players: used };
+  return { ranks, season, playerGames, players: used, lastN };
 }
 
 // A defence's softest spots: position + stat pairs ranked in the bottom eight.
