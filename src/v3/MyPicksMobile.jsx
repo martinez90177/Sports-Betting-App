@@ -5,6 +5,7 @@ import {
   INTENTS, TARGETS, FLAGS, FLAG_MEANS, fmtAmerican, flagChipStyle, flagCardBorder, toneOf,
 } from "./intentRead.js";
 import useMyPicks from "./useMyPicks.js";
+import { missLine } from "../lib/missReason.js";
 
 // A transcription of frame `3a` in `v3 Mocks/PropPalace Mobile v3.dc.html`.
 //
@@ -349,8 +350,11 @@ export default function MyPicksMobile({
               <span role="img" style={crest(p.team, p.sport, 13)} />
             </span>
             <span style={{ fontFamily: MONO, fontSize: 10.5, color: "var(--text-2)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-              {p.subtitle}
+              {p.subtitle}{Number.isFinite(p.resultValue) ? ` · finished ${p.resultValue}` : ""}
             </span>
+            {p.result === "lost" && p.missWhy && (
+              <span style={{ fontSize: 11.5, color: "var(--neg)", lineHeight: 1.35 }}>Why: {missLine(p.missWhy)}</span>
+            )}
           </span>
           <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 3, flex: "0 0 auto" }}>
             <span

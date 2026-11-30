@@ -25,7 +25,7 @@ export const ROUTE_SPORTS = new Set(["nfl", "mlb", "nba", "wnba"]);
 
 // Pages that sit at a plain path. "landing" is deliberately absent: the intro
 // is first-run state at "/", never a destination of its own.
-const PLAIN_PAGES = new Set(["feed", "board", "games", "findings", "injuries", "news", "mismatches", "settings", "picks"]);
+const PLAIN_PAGES = new Set(["feed", "board", "games", "findings", "injuries", "news", "mismatches", "ladder", "scorecard", "settings", "picks"]);
 // Which of those carry a league in the path.
 const SPORT_PAGES = new Set(["feed", "board", "mismatches"]);
 

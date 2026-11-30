@@ -55,6 +55,8 @@ export const NAV_TABS = [
   // one to decide where (or whether) it belongs in that order. NFL-only for
   // now; see lib/nflMismatch.js.
   { id: "mismatches", label: "Mismatches" },
+  // Appended for the same reason: the NBA ladder builder (LadderPage.jsx).
+  { id: "ladder", label: "Ladder" },
 ];
 
 // Both states share their type. Only colour and the underline differ, which is

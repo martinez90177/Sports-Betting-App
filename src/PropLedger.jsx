@@ -46,6 +46,9 @@ import MyPicksDesktop from "./v3/MyPicksDesktop.jsx";
 import ReadPanel from "./v3/ReadPanel.jsx";
 import PropAnalysis from "./v3/PropAnalysis.jsx";
 import VsDefense from "./v3/VsDefense.jsx";
+import LadderPage from "./LadderPage.jsx";
+import { explainMiss } from "./lib/missReason.js";
+import ScorecardPage from "./ScorecardPage.jsx";
 import StressTest from "./v3/StressTest.jsx";
 import { stressTest } from "./lib/stressTest.js";
 import OpportunityShare from "./v3/OpportunityShare.jsx";
@@ -3142,6 +3145,12 @@ function NBAPropsPage({ jumpTo, dataVersion, pickIds, onTogglePick, watchIds, on
   // put up and his own season average beside it (VsDefense). Off the logs the
   // feed already loads; a player with under five games this season is left
   // out, because his "average" is not one yet.
+  // CASH PACE reads play-by-play, which carries points, rebounds and assists
+  // only -- so only those markets and their combinations offer it.
+  const PACE_GET = {
+    pts: (c) => c.pts, reb: (c) => c.reb, ast: (c) => c.ast,
+    pra: (c) => c.pts + c.reb + c.ast, pr: (c) => c.pts + c.reb, pa: (c) => c.pts + c.ast, ra: (c) => c.reb + c.ast,
+  };
   // STRESS TEST: the line's record on cold, low-shot and blowout nights,
   // across both seasons and every minute played (lib/stressTest.js).
   const v3Stress = isBinary ? null
@@ -3295,7 +3304,11 @@ function NBAPropsPage({ jumpTo, dataVersion, pickIds, onTogglePick, watchIds, on
         <>
           <PropAnalysis facts={v3Facts} subtitle={`${marketLabel} · line ${v2LiveLine}`} ai={player ? { sport: "nba", player: player.name, team: player.team, market: String(marketLabel || "") } : null} />
           {v3Stress && (
-            <StressTest result={v3Stress} marketShort={NBA_MARKET_SHORT[market] || String(marketLabel || "")} isPhone={isNarrow} />
+            <StressTest result={v3Stress} marketShort={NBA_MARKET_SHORT[market] || String(marketLabel || "")} isPhone={isNarrow}
+              pace={PACE_GET[market] && player && player.espnId ? {
+                sport: "nba", espnId: player.espnId, get: PACE_GET[market],
+                games: logGames.filter((g) => g.eventId && (g.minutes || 0) > 0).slice(-10),
+              } : null} />
           )}
           {v3VsDef && (
             <VsDefense
@@ -20217,6 +20230,10 @@ function findLoggedGame(games, isoDate) {
 //   "unsettleable"     -- no real game log exists for this sport/player
 //   "legacy"           -- saved before picks carried enough data to grade
 // Never throws and never invents a result; a failed fetch reads as pending.
+// A reason is an extra: if it cannot be worked out, the grade still stands.
+function safeExplainMiss(p, games, game, value) {
+  try { return explainMiss(p, games, game, value); } catch (e) { console.warn("[missWhy]", e); return null; }
+}
 async function gradePick(p) {
   if (pickIsLegacy(p)) return { status: "legacy" };
   const source = p.gradeKind ? PICK_GRADE_SOURCES[p.gradeKind] : null;
@@ -20235,9 +20252,12 @@ async function gradePick(p) {
 
   const value = source.value(game, p.marketId);
   if (!Number.isFinite(value)) return { status: "pending" };
+  const won = feedIsHit(value, p.line, p.isBinary, p.direction);
   return {
-    status: feedIsHit(value, p.line, p.isBinary, p.direction) ? "won" : "lost",
+    status: won ? "won" : "lost",
     value,
+    // Why it lost, against his own last ten (lib/missReason.js).
+    why: won || p.isBinary ? null : safeExplainMiss(p, games, game, value),
   };
 }
 
@@ -26292,7 +26312,7 @@ const NAV_PAGES = new Set(NAV_TABS.map((t) => t.id));
 const PLAYER_PAGES = new Set(["nfl", "mlb", "nba", "wnba"]);
 // Nav pages whose phone body has been transcribed from the v3 mocks, and so
 // take the v3 chassis instead of NavBar. Grows one batch at a time.
-const V3_PHONE_PAGES = new Set(["feed", "board", "games", "findings", "news", "injuries", "mismatches"]);
+const V3_PHONE_PAGES = new Set(["feed", "board", "games", "findings", "news", "injuries", "mismatches", "ladder", "scorecard"]);
 // Which pages build the availability wire. The Board joined News and Injuries
 // when its v3 tiers started counting "N OUT" as a reason -- without it that
 // reason can never fire, and a game silently sits one tier lower than the
@@ -26337,7 +26357,7 @@ function playerNameForRoute(sport, id) {
 
 // The Board's track record strip (see feedTrackRecord). Absent until there is
 // something graded: an empty record is not news.
-function BoardTrackRecord({ track, isPhone }) {
+function BoardTrackRecord({ track, isPhone, onOpenScorecard }) {
   if (!track || !track.n) return null;
   const rate = track.hits / track.n;
   const tone = rate >= 0.7 ? "var(--pos)" : rate >= 0.55 ? "var(--status-questionable, #e8b13a)" : "var(--neg)";
@@ -26376,6 +26396,12 @@ function BoardTrackRecord({ track, isPhone }) {
             </span>
           ))}
         </div>
+      )}
+      {onOpenScorecard && (
+        <button type="button" onClick={onOpenScorecard}
+          style={{ marginLeft: "auto", background: "none", border: 0, padding: 0, cursor: "pointer", font: "inherit", fontSize: 13, fontWeight: 600, color: "var(--amber-ink)", whiteSpace: "nowrap" }}>
+          Full scorecard →
+        </button>
       )}
     </div>
   );
@@ -26611,8 +26637,10 @@ export default function PropLedger() {
   // itself on reload, which is when it's worth trying again.
   const gradeAttempted = React.useRef(new Set());
   React.useEffect(() => {
+    // A loss settled before misses carried a reason is read once more for it.
+    const needsWhy = (p) => p.result === "lost" && p.missWhy === undefined && !p.isBinary;
     const todo = myPicks.filter(
-      (p) => !p.result && !gradeAttempted.current.has(p.id) && !pickIsLegacy(p) && pickGameIsFinal(p)
+      (p) => (!p.result || needsWhy(p)) && !gradeAttempted.current.has(p.id) && !pickIsLegacy(p) && pickGameIsFinal(p)
     );
     if (!todo.length) return;
     todo.forEach((p) => gradeAttempted.current.add(p.id));
@@ -26624,13 +26652,25 @@ export default function PropLedger() {
         const settled = entries.filter(([, g]) => g.status !== "pending");
         if (!settled.length) return;
         const byId = new Map(settled);
-        setMyPicks((cur) => cur.map((p) => {
-          const g = byId.get(p.id);
-          // Never re-grade a pick that already has a result -- a settled
-          // record shouldn't move under the user.
-          if (!g || p.result) return p;
-          return { ...p, result: g.status, resultValue: g.value ?? null, gradedAt: Date.now() };
-        }));
+        setMyPicks((cur) => {
+          let changed = false;
+          const next = cur.map((p) => {
+            const g = byId.get(p.id);
+            if (!g) return p;
+            // Never re-grade a pick that already has a result -- a settled
+            // record shouldn't move under the user. An old loss only gets its
+            // reason filled in, once: null when this read can't supply one,
+            // so it is never asked for again.
+            if (p.result) {
+              if (!needsWhy(p)) return p;
+              changed = true;
+              return { ...p, missWhy: g.status === "lost" ? g.why || null : null };
+            }
+            changed = true;
+            return { ...p, result: g.status, resultValue: g.value ?? null, missWhy: g.why || null, gradedAt: Date.now() };
+          });
+          return changed ? next : cur;
+        });
       });
     // Releasing the claim on cancel matters: a cancelled pass throws its
     // results away, so leaving those ids marked as attempted would mean
@@ -27452,6 +27492,7 @@ export default function PropLedger() {
     else if (page === "board" || page === "findings") s.add(boardSport);
     else if (PLAYER_PAGES.has(page)) s.add(page);
     else if (page === "mismatches") s.add(mismatchSport);
+    else if (page === "ladder" || page === "scorecard") s.add("nba");
     else if (page === "landing") s.add("nfl");
     else all();
     if (searchOpened) all();
@@ -27956,7 +27997,7 @@ export default function PropLedger() {
           onOpenSettings={() => setSettingsOpen((v) => !v)}
           slipDock={<SlipDock label={`MY PICKS · ${myPicks.filter((p) => !p.result).length}`} onClick={openPicksPage} />}
         >
-        <BoardTrackRecord track={boardTrack} isPhone={isPhoneShell} />
+        <BoardTrackRecord track={boardTrack} isPhone={isPhoneShell} onOpenScorecard={boardTrack && boardTrack.sport === "nba" ? () => setPage("scorecard") : null} />
         <LazyPane minHeight={400}>
           <BoardPage
             isPhone={isPhoneShell}
@@ -28075,6 +28116,46 @@ export default function PropLedger() {
             onOpenProp={goToProp}
             onOpenWithout={openWithoutLead}
             loading={newsInjuryWireAll.length === 0}
+          />
+        </LazyPane>
+        </MaybeV3Shell>
+      )}
+      {page === "scorecard" && (
+        <MaybeV3Shell
+          on={isPhoneShell}
+          page="scorecard"
+          onNavigate={setPage}
+          onHome={goHome}
+          onOpenSettings={() => setSettingsOpen((v) => !v)}
+          slipDock={<SlipDock label={`MY PICKS · ${myPicks.filter((p) => !p.result).length}`} onClick={openPicksPage} />}
+        >
+        <LazyPane minHeight={400}>
+          <ScorecardPage
+            dataVersion={nbaDataVersion}
+            players={nbaPlayerPool().map((p) => ({ id: p.id, name: p.name, team: p.team, games: nbaFeedGames(p) }))}
+          />
+        </LazyPane>
+        </MaybeV3Shell>
+      )}
+      {page === "ladder" && (
+        <MaybeV3Shell
+          on={isPhoneShell}
+          page="ladder"
+          onNavigate={setPage}
+          onHome={goHome}
+          onOpenSettings={() => setSettingsOpen((v) => !v)}
+          slipDock={<SlipDock label={`MY PICKS · ${myPicks.filter((p) => !p.result).length}`} onClick={openPicksPage} />}
+        >
+        <LazyPane minHeight={400}>
+          <LadderPage
+            dataVersion={nbaDataVersion}
+            players={nbaPlayerPool().map((p) => ({ id: p.id, name: p.name, team: p.team, pos: p.pos, espnId: p.espnId, games: nbaFeedGames(p) }))}
+            slate={(nbaScheduleCache && nbaScheduleCache.matchups) || []}
+            season={currentNBASeason()}
+            statusFor={(espnId) => NBA_ROSTER_STATUS[String(espnId)]}
+            logoFor={nbaTeamLogo}
+            onOpenProp={(p, market, line) => goToProp("nba", p.id, market, { name: p.name, line })}
+            onOpenScorecard={() => setPage("scorecard")}
           />
         </LazyPane>
         </MaybeV3Shell>

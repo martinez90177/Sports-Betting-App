@@ -6,6 +6,7 @@ import {
   INTENTS, TARGETS, FLAGS, FLAG_MEANS, fmtAmerican, flagChipStyle, flagCardBorder,
 } from "./intentRead.js";
 import useMyPicks from "./useMyPicks.js";
+import { missLine } from "../lib/missReason.js";
 
 // A transcription of frame `2a` in `v3 Mocks/PropPalace Desktop v3.dc.html`.
 //
@@ -391,10 +392,17 @@ export default function MyPicksDesktop({
                 {ledgerRows.map((r) => (
                   <div key={r.id} style={{ display: "grid", gridTemplateColumns: LEDGER_COLS, alignItems: "center", columnGap: 14, padding: "12px 24px", borderBottom: "1px solid #20242b" }}>
                     <span style={{ fontFamily: MONO, fontSize: 10.5, color: "var(--dim)" }}>{r.gameDate || "—"}</span>
-                    <span style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
-                      <span style={{ fontSize: 13.5, fontWeight: 600, whiteSpace: "nowrap" }}>{r.name}</span>
-                      {r.team && <span role="img" style={crest(r.team, r.sport, 13)} />}
-                      <span style={{ fontFamily: MONO, fontSize: 11, color: "var(--dim)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{r.subtitle}</span>
+                    <span style={{ display: "grid", gap: 3, minWidth: 0 }}>
+                      <span style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
+                        <span style={{ fontSize: 13.5, fontWeight: 600, whiteSpace: "nowrap" }}>{r.name}</span>
+                        {r.team && <span role="img" style={crest(r.team, r.sport, 13)} />}
+                        <span style={{ fontFamily: MONO, fontSize: 11, color: "var(--dim)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {r.subtitle}{Number.isFinite(r.resultValue) ? ` · finished ${r.resultValue}` : ""}
+                        </span>
+                      </span>
+                      {r.result === "lost" && r.missWhy && (
+                        <span style={{ fontSize: 12, color: "var(--neg)" }}>Why: {missLine(r.missWhy)}</span>
+                      )}
                     </span>
                     <span style={{ fontFamily: MONO, fontSize: 10.5, color: "var(--dim)" }}>
                       {r.hitRate == null ? "unrated" : `claimed ${Math.round(r.hitRate * 100)}%`}

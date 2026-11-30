@@ -1,4 +1,5 @@
 import React from "react";
+import { cashPace } from "../lib/halftimePace.js";
 
 // The stress test card (lib/stressTest.js): the line's record on the nights
 // that usually sink an over, each against the share it needs to pass.
@@ -58,7 +59,53 @@ function Cushion({ c, line, isPhone }) {
   );
 }
 
-export default function StressTest({ result, marketShort, isPhone = false }) {
+// Cash pace, on request: how often the line was already cleared at halftime
+// and after three quarters, from each game's play-by-play (lib/halftimePace).
+function CashPace({ pace, line, isPhone }) {
+  const [state, setState] = React.useState(null);
+  const key = `${pace.espnId}|${line}|${pace.games.map((g) => g.eventId).join(",")}`;
+  React.useEffect(() => { setState(null); }, [key]);
+  const run = () => {
+    setState("loading");
+    cashPace(pace.sport, pace.espnId, pace.games, pace.get, line).then(setState).catch(() => setState("failed"));
+  };
+  const cell = (k, v, sub, color) => (
+    <div style={{ background: "var(--bg)", border: "1px solid var(--line)", borderRadius: 9, padding: "8px 10px", display: "flex", flexDirection: "column", gap: 2 }}>
+      <span style={{ fontSize: 11, fontWeight: 600, color: "var(--dim)" }}>{k}</span>
+      <span style={{ fontSize: 17, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: color || "var(--text)" }}>{v}</span>
+      <span style={{ fontSize: 11, color: "var(--dim)" }}>{sub}</span>
+    </div>
+  );
+  return (
+    <div style={{ display: "grid", gap: 8, borderTop: "1px solid var(--line)", paddingTop: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 13, fontWeight: 650 }}>Cash pace</span>
+        <span style={{ fontSize: 12, color: "var(--dim)" }}>how early it cleared · last {pace.games.length} games</span>
+        {(state === null || state === "failed") && (
+          <button type="button" onClick={run}
+            style={{ marginLeft: "auto", padding: "6px 12px", borderRadius: 8, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--text)", font: "inherit", fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>
+            {state === "failed" ? "Try again" : "Check play-by-play"}
+          </button>
+        )}
+      </div>
+      {state === "loading" && <span style={{ fontSize: 12.5, color: "var(--text-2)" }}>Reading {pace.games.length} games&apos; play-by-play…</span>}
+      {state && typeof state === "object" && (state.n ? (
+        <>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: isPhone ? 6 : 8 }}>
+            {cell("By half", `${state.byHalf}/${state.n}`, isPhone ? "already over" : "already over the line", state.byHalf / state.n >= 0.5 ? "var(--pos)" : undefined)}
+            {cell("By end of Q3", `${state.byQ3}/${state.n}`, isPhone ? "a quarter left" : "over with a quarter left", state.byQ3 / state.n >= 0.7 ? "var(--pos)" : undefined)}
+            {cell("On pace", `${state.onPaceAtHalf}/${state.n}`, isPhone ? "half by the break" : "half the line by the break")}
+          </div>
+          <span style={{ fontSize: 11.5, color: "var(--dim)" }}>
+            Counted from ESPN&apos;s play-by-play, which can differ from the final box score by a rebound or an assist.{state.missing ? ` ${state.missing} game${state.missing === 1 ? "" : "s"} had no play-by-play.` : ""}
+          </span>
+        </>
+      ) : <span style={{ fontSize: 12.5, color: "var(--text-2)" }}>No play-by-play came back for these games.</span>)}
+    </div>
+  );
+}
+
+export default function StressTest({ result, marketShort, isPhone = false, pace = null }) {
   if (!result) return null;
   const h = headline(result, marketShort);
   return (
@@ -110,6 +157,8 @@ export default function StressTest({ result, marketShort, isPhone = false }) {
           );
         })}
       </div>
+
+      {pace && pace.games.length >= 3 && <CashPace pace={pace} line={result.line} isPhone={isPhone} />}
 
       <span style={{ fontSize: 11.5, color: "var(--dim)" }}>
         Every game he played, all minutes, against {result.all.hits} of {result.all.n} ({pct(result.all.rate)}) overall. Fewer than 5 games in a test is shown, not graded.
