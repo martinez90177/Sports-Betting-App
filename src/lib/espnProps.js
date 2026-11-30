@@ -27,6 +27,8 @@ const MILESTONE_MARKET = {
   "Rushing Yards Milestones": "rushYds",
   "Receiving Yards Milestones": "recYds",
   "Receptions Milestones": "rec",
+  "Rushing + Receiving Yards Milestones": "scrim",
+  "Passing + Rushing Yards Milestones": "passRushYds",
 };
 
 const TTL_MS = 10 * 60 * 1000;
@@ -41,18 +43,29 @@ export async function fetchBookMilestones(sport, eventId) {
   if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
   let value = null;
   try {
-    const res = await fetch(`https://sports.core.api.espn.com/v2/sports/${LEAGUE_PATH[sport]}/events/${eventId}/competitions/${eventId}/odds/100/propBets?limit=1000`);
+    // A full NFL board runs past 1,000 items, so every page is read: the
+    // milestone ladders sit on the second one.
+    const url = (page) => `https://sports.core.api.espn.com/v2/sports/${LEAGUE_PATH[sport]}/events/${eventId}/competitions/${eventId}/odds/100/propBets?limit=1000&page=${page}`;
+    const res = await fetch(url(1));
     if (res.ok) {
       const j = await res.json();
+      const rest = await Promise.all(Array.from({ length: Math.min(4, (j.pageCount || 1) - 1) }, (_, k) =>
+        fetch(url(k + 2)).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
+      const items = [j, ...rest].flatMap((x) => (x && x.items) || []);
       value = {};
-      (j.items || []).forEach((i) => {
+      items.forEach((i) => {
         const market = MILESTONE_MARKET[i.type && i.type.name];
         const id = i.athlete && i.athlete.$ref && (i.athlete.$ref.match(/athletes\/(\d+)/) || [])[1];
         const at = i.current && i.current.target && Number(i.current.target.value);
-        const american = i.odds && i.odds.american && Number(String(i.odds.american.value).replace("EVEN", "100"));
-        if (!market || !id || !Number.isFinite(at) || !Number.isFinite(american)) return;
+        // ESPN posts football's rungs with no price at all; they are kept
+        // with a null price, so a page can still show which rungs exist.
+        const raw = i.odds && i.odds.american && Number(String(i.odds.american.value).replace("EVEN", "100"));
+        const american = Number.isFinite(raw) ? raw : null;
+        if (!market || !id || !Number.isFinite(at)) return;
+        if (american == null && sport !== "nfl") return;
         const A = (value[id] = value[id] || {});
-        (A[market] = A[market] || []).push({ at, american, book: "DraftKings" });
+        const list = (A[market] = A[market] || []);
+        if (!list.some((x) => x.at === at)) list.push({ at, american, book: "DraftKings" });
       });
       Object.values(value).forEach((A) => Object.values(A).forEach((list) => list.sort((a, b) => a.at - b.at)));
       if (!Object.keys(value).length) value = null;
@@ -72,7 +85,7 @@ export function bookPriceForOver(milestones, espnId, market, line) {
   if (!list) return null;
   const need = Math.floor(line) + 1;
   const m = list.find((x) => x.at === need);
-  if (!m) return null;
+  if (!m || m.american == null) return null;
   const a = m.american;
   const prob = a < 0 ? -a / (-a + 100) : 100 / (a + 100);
   return { american: a, prob, label: `${need}+`, book: m.book };

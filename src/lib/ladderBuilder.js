@@ -17,6 +17,7 @@
 // legs at most. Fewer legs beats a weak one added for price.
 
 import { stressTest } from "./stressTest.js";
+import { stressTestNFL } from "./stressTestNFL.js";
 
 export const LADDER_MARKETS = [
   { id: "pts", label: "Points", get: (g) => g.pts },
@@ -61,24 +62,97 @@ export function primaryPlayers(players, team, season) {
     .map((x) => x.p);
 }
 
+// Each sport's rules. NBA: as above. NFL: QB1, RB1 and the top two
+// pass-catchers by targets; 4 of the last 5, 7 of the last 8 and 80% of the
+// season over 5+ games; the NFL stress test (lib/stressTestNFL) -- low-volume
+// games, trailing big, winning big, a stalled offence; and a cushion: his
+// middle game of the last 8 sits well clear of the rung. A season is 17
+// games, so the windows are shorter than basketball's.
+//
+// ESPN's feed carries DraftKings' NFL rungs with no prices, so NFL is
+// unpriced: no price band, each player's highest rung that clears every gate,
+// and the ticket's price is read in the book's own app.
+export const NBA_LADDER = {
+  sport: "nba", priced: true, markets: LADDER_MARKETS, priceShort: PRICE_SHORT, priceLong: PRICE_LONG,
+  recent: { n: 5, need: 5 }, mid: { n: 10, need: 9 }, seasonMin: SEASON_MIN_GAMES, seasonRate: 0.85,
+  played: () => played,
+  stress: (games, m, line) => stressTest(games, m.get, line, null),
+  primary: (players, team, season) => primaryPlayers(players, team, season),
+};
+
+const NFL_VOL = {
+  passYds: (g) => g.att || 0, passRushYds: (g) => g.att || 0, rushYds: (g) => g.rushAtt || 0,
+  scrim: (g) => (g.rushAtt || 0) + (g.tgt || 0), recYds: (g) => g.tgt || 0, rec: (g) => g.tgt || 0,
+};
+// cushion: how far his middle game of the last 8 must clear the rung.
+export const NFL_LADDER_MARKETS = [
+  { id: "passYds", label: "Passing Yards", get: (g) => g.passYds, pos: ["QB"], cushion: 40 },
+  { id: "passRushYds", label: "Pass + Rush Yards", get: (g) => g.passYds + g.rushYds, pos: ["QB"], cushion: 40 },
+  { id: "rushYds", label: "Rushing Yards", get: (g) => g.rushYds, pos: ["QB", "RB"], cushion: 15 },
+  { id: "scrim", label: "Rush + Rec Yards", get: (g) => g.rushYds + g.recYds, pos: ["RB"], cushion: 15 },
+  { id: "recYds", label: "Receiving Yards", get: (g) => g.recYds, pos: ["RB", "WR", "TE"], cushion: 15 },
+  { id: "rec", label: "Receptions", get: (g) => g.rec, pos: ["RB", "WR", "TE"], cushion: 1.5 },
+];
+const nflPerGame = (gs, f) => (gs.length ? gs.reduce((a, g) => a + f(g), 0) / gs.length : 0);
+// QB1 by pass attempts (the depth chart's starter when it is known, so a
+// benched or injured starter does not keep the slot), RB1 by carries, then the
+// two most-targeted pass-catchers left. Four games this season at least.
+export function nflPrimaryPlayers(players, team, season, { isStarter } = {}) {
+  const rows = players.filter((p) => p.team === team).map((p) => {
+    const gs = (p.games || []).filter((g) => g.season === season && regular(g));
+    return gs.length >= 4 ? { p, att: nflPerGame(gs, (g) => g.att || 0), car: nflPerGame(gs, (g) => g.rushAtt || 0), tgt: nflPerGame(gs, (g) => g.tgt || 0) } : null;
+  }).filter(Boolean);
+  const pick = [];
+  const qbs = rows.filter((r) => r.p.pos === "QB" && r.att >= 15);
+  const qbStarters = isStarter ? qbs.filter((r) => isStarter(r.p.espnId)) : [];
+  const qb = (qbStarters.length ? qbStarters : qbs).sort((a, b) => b.att - a.att)[0];
+  if (qb) pick.push(qb.p);
+  const rb = rows.filter((r) => r.p.pos === "RB" && r.car >= 8).sort((a, b) => b.car - a.car)[0];
+  if (rb) pick.push(rb.p);
+  rows.filter((r) => ["WR", "TE"].includes(r.p.pos) && r.tgt >= 4)
+    .sort((a, b) => b.tgt - a.tgt).slice(0, 2).forEach((r) => pick.push(r.p));
+  // A starter at quarterback with under four games this season: everyone's
+  // record here came with another passer, so it does not carry over.
+  if (isStarter) {
+    const fresh = players.find((p) => p.team === team && p.pos === "QB" && isStarter(p.espnId) && !rows.some((r) => r.p === p));
+    if (fresh) pick.newQb = fresh.name;
+  }
+  return pick;
+}
+export const NFL_LADDER = {
+  sport: "nfl", priced: false, markets: NFL_LADDER_MARKETS, priceShort: -1300, priceLong: PRICE_LONG, legs: 4,
+  recent: { n: 5, need: 4 }, mid: { n: 8, need: 7 }, seasonMin: 5, seasonRate: 0.8,
+  played: (m) => (g) => NFL_VOL[m.id](g) > 0,
+  stress: (games, m, line) => stressTestNFL(games, m.get, line, m.id),
+  primary: nflPrimaryPlayers,
+};
+
 // Every rung DraftKings posts for one player and market, graded.
-function gradeRungs(player, market, rungs, season) {
-  const all = (player.games || []).filter(played);
+function gradeRungs(player, market, rungs, season, cfg) {
+  const all = (player.games || []).filter(cfg.played(market));
   const seasonGames = all.filter((g) => g.season === season && regular(g));
   const vals = (gs) => gs.map(market.get);
   return rungs.map((r) => {
     const line = r.at - 0.5;
-    const l5 = rec(vals(all.slice(-5)), line);
-    const l10 = rec(vals(all.slice(-10)), line);
+    const l5 = rec(vals(all.slice(-cfg.recent.n)), line);
+    const l10 = rec(vals(all.slice(-cfg.mid.n)), line);
     const szn = rec(vals(seasonGames), line);
-    const stress = stressTest(all, market.get, line, null);
+    const stress = cfg.stress(all, market, line);
     const fails = [];
-    if (r.american < PRICE_SHORT) fails.push(`priced ${fmtAmerican(r.american)}, past ${PRICE_SHORT}`);
-    if (r.american > PRICE_LONG) fails.push(`priced ${fmtAmerican(r.american)}, shorter than ladder legs`);
-    if (l5.hits < 5) fails.push(`last 5: ${l5.hits} of ${l5.n}`);
-    if (l10.hits < 9) fails.push(`last 10: ${l10.hits} of ${l10.n}`);
-    if (szn.n < SEASON_MIN_GAMES) fails.push(`only ${szn.n} games this season`);
-    else if (szn.rate < 0.85) fails.push(`season: ${szn.hits} of ${szn.n}`);
+    if (cfg.priced && r.american < cfg.priceShort) fails.push(`priced ${fmtAmerican(r.american)}, past ${cfg.priceShort}`);
+    if (cfg.priced && r.american > cfg.priceLong) fails.push(`priced ${fmtAmerican(r.american)}, shorter than ladder legs`);
+    if (l5.hits < cfg.recent.need) fails.push(`last ${cfg.recent.n}: ${l5.hits} of ${l5.n}`);
+    if (l10.hits < cfg.mid.need) fails.push(`last ${cfg.mid.n}: ${l10.hits} of ${l10.n}`);
+    if (szn.n < cfg.seasonMin) fails.push(`only ${szn.n} games this season`);
+    else if (szn.rate < cfg.seasonRate) fails.push(`season: ${szn.hits} of ${szn.n}`);
+    let mid = null;
+    if (market.cushion != null) {
+      const v = vals(all.slice(-cfg.mid.n)).sort((a, b) => a - b);
+      mid = v.length ? v[Math.floor((v.length - 1) / 2)] : null;
+      if (mid != null && mid - line < market.cushion) fails.push(`middle game ${mid}, only ${Math.round((mid - line) * 10) / 10} over`);
+      // With no price to say so, a rung under half his usual is filler.
+      if (!cfg.priced && mid != null && line < mid / 2) fails.push(`filler: under half his middle game (${mid})`);
+    }
     if (stress && stress.verdict === "fail") {
       const t = stress.failed.slice().sort((a, b) => a.rate - b.rate)[0];
       fails.push(`${t.label.toLowerCase()}: ${t.hits} of ${t.n}`);
@@ -89,23 +163,28 @@ function gradeRungs(player, market, rungs, season) {
     return {
       player, market, at: r.at, line, american: r.american,
       l5, l10, season: szn, stress, weakest, quality, fails, ok: fails.length === 0,
-      floor: Math.min(...vals(all.slice(-10))),
+      floor: Math.min(...vals(all.slice(-cfg.mid.n))),
     };
   });
 }
 
 // game: { id, eventId, away, home, date }; milestones: ESPN/DraftKings board for it.
-export function ladderCandidates({ players, games, milestonesByEvent, season, statusFor }) {
+export function ladderCandidates({ players, games, milestonesByEvent, season, statusFor, isStarter, cfg = NBA_LADDER }) {
   const legs = [];
   const rejected = [];
   games.forEach((game) => {
     const board = milestonesByEvent[game.eventId];
     [game.away, game.home].forEach((team) => {
       const opp = team === game.away ? game.home : game.away;
-      primaryPlayers(players, team, season).forEach((p) => {
+      const primaries = cfg.primary(players, team, season, { isStarter });
+      primaries.forEach((p) => {
         const status = statusFor(p.espnId);
         const base = { player: p, team, opp, game };
-        if (status === "out" || status === "questionable") {
+        if (primaries.newQb && p.pos !== "QB") {
+          rejected.push({ ...base, reason: `new starting QB (${primaries.newQb}): this record came with another passer` });
+          return;
+        }
+        if (status === "out" || status === "doubtful" || status === "questionable") {
           rejected.push({ ...base, reason: `listed ${status}` });
           return;
         }
@@ -114,15 +193,20 @@ export function ladderCandidates({ players, games, milestonesByEvent, season, st
           rejected.push({ ...base, reason: "no DraftKings rungs posted yet" });
           return;
         }
-        const graded = LADDER_MARKETS.flatMap((m) => (offers[m.id] ? gradeRungs(p, m, offers[m.id], season) : []));
-        const ok = graded.filter((r) => r.ok);
+        const graded = cfg.markets.filter((m) => !m.pos || m.pos.includes(p.pos))
+          .flatMap((m) => (offers[m.id] ? gradeRungs(p, m, offers[m.id], season, cfg) : []));
+        let ok = graded.filter((r) => r.ok);
+        // Unpriced (NFL): each market's highest rung that clears every gate --
+        // a lower one would be filler no book prices as a real leg.
+        if (!cfg.priced) ok = ok.filter((r) => !ok.some((o) => o.market.id === r.market.id && o.at > r.at));
         if (ok.length) {
           // Best play first: the market and rung that hold up best; on a tie, the better price.
-          ok.sort((a, b) => b.quality - a.quality || a.american - b.american);
+          // Unpriced (NFL): on a tie, the higher rung -- the most it can carry.
+          ok.sort((a, b) => b.quality - a.quality || (cfg.priced ? a.american - b.american : b.at - a.at));
           legs.push({ ...ok[0], team, opp, game, status, alternatives: ok.length - 1 });
         } else {
           // The nearest miss, named: the in-band rung with the fewest gates failed.
-          const inBand = graded.filter((r) => r.american >= PRICE_SHORT && r.american <= PRICE_LONG);
+          const inBand = cfg.priced ? graded.filter((r) => r.american >= cfg.priceShort && r.american <= cfg.priceLong) : graded;
           const near = (inBand.length ? inBand : graded).sort((a, b) => a.fails.length - b.fails.length || b.quality - a.quality)[0];
           rejected.push({ ...base, reason: near ? `${near.at}+ ${near.market.label}: ${near.fails[0]}` : "no rung in the ladder range" , rung: near || null });
         }
@@ -135,7 +219,23 @@ export function ladderCandidates({ players, games, milestonesByEvent, season, st
 
 // Strongest legs first until the ticket reaches the target, at most two from
 // one game and five in all.
-export function assembleLadder(legs, targetAmerican) {
+export function assembleLadder(legs, targetAmerican, { maxPerGame = MAX_PER_GAME, priced = true, legCount = MAX_LEGS } = {}) {
+  if (!priced) {
+    // No prices: the strongest legs, up to legCount, two a game -- or, on a
+    // one-game slate, at most three from either team, so both sides are in.
+    const chosen = [];
+    const perGame = {};
+    const perTeam = {};
+    for (const leg of legs) {
+      if (chosen.length >= legCount) break;
+      const g = leg.game.eventId;
+      if ((perGame[g] || 0) >= maxPerGame || (perTeam[leg.team] || 0) >= 3) continue;
+      chosen.push(leg);
+      perGame[g] = (perGame[g] || 0) + 1;
+      perTeam[leg.team] = (perTeam[leg.team] || 0) + 1;
+    }
+    return { legs: chosen, american: null, reached: false, priced: false, sameGame: Object.values(perGame).some((n) => n > 1), bench: legs.filter((l) => !chosen.includes(l)) };
+  }
   const target = toDecimal(targetAmerican);
   const chosen = [];
   const perGame = {};
@@ -143,14 +243,14 @@ export function assembleLadder(legs, targetAmerican) {
   for (const leg of legs) {
     if (chosen.length >= MAX_LEGS || dec >= target) break;
     const g = leg.game.eventId;
-    if ((perGame[g] || 0) >= MAX_PER_GAME) continue;
+    if ((perGame[g] || 0) >= maxPerGame) continue;
     chosen.push(leg);
     perGame[g] = (perGame[g] || 0) + 1;
     dec *= toDecimal(leg.american);
   }
   const sameGame = Object.values(perGame).some((n) => n > 1);
   return {
-    legs: chosen,
+    legs: chosen, priced: true,
     american: chosen.length ? toAmerican(dec) : null,
     reached: dec >= target,
     sameGame,

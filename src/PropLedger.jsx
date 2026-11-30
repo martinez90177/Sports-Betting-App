@@ -51,6 +51,7 @@ import { explainMiss } from "./lib/missReason.js";
 import ScorecardPage from "./ScorecardPage.jsx";
 import StressTest from "./v3/StressTest.jsx";
 import { stressTest } from "./lib/stressTest.js";
+import { stressTestNFL } from "./lib/stressTestNFL.js";
 import OpportunityShare from "./v3/OpportunityShare.jsx";
 import { fetchTeamLineHistory } from "./lib/gameLines.js";
 import { fetchBookMilestones, bookPriceForOver } from "./lib/espnProps.js";
@@ -9567,6 +9568,10 @@ function NFLPropsPage({ jumpTo, dataVersion, pickIds, onTogglePick, watchIds, on
       ].filter(Boolean).join(" "),
     };
   }, [allGames, script, gameCtx]);
+  // The NFL stress test (lib/stressTestNFL): this line on his low-volume
+  // games, when his team trailed big or ran away with it, and when the offence
+  // stalled. Every game in the log, not the filtered window.
+  const v3StressNFL = stressTestNFL(logGames, (g) => statValueNFL(g, market), Number(v2LiveLine), market);
   // Every player who has faced this week's opponent this season, against his
   // own season average (VsDefense). A player whose average in this market is
   // zero is not a real part of it and is left out.
@@ -9924,6 +9929,7 @@ function NFLPropsPage({ jumpTo, dataVersion, pickIds, onTogglePick, watchIds, on
               defaultGroup={["QB", "RB", "WR", "TE"].includes(player.pos) ? player.pos : "ALL"}
             />
           )}
+          {v3StressNFL && <StressTest result={v3StressNFL} marketShort={String(marketLabel || "").toLowerCase()} isPhone={isNarrow} />}
           {v3Opportunity && (
             <OpportunityShare
               team={player.team} teamGames={v3Opportunity.teamGames} roster={v3Opportunity.roster}
@@ -27492,7 +27498,8 @@ export default function PropLedger() {
     else if (page === "board" || page === "findings") s.add(boardSport);
     else if (PLAYER_PAGES.has(page)) s.add(page);
     else if (page === "mismatches") s.add(mismatchSport);
-    else if (page === "ladder" || page === "scorecard") s.add("nba");
+    else if (page === "ladder") { s.add("nba"); s.add("nfl"); }
+    else if (page === "scorecard") s.add("nba");
     else if (page === "landing") s.add("nfl");
     else all();
     if (searchOpened) all();
@@ -28148,13 +28155,32 @@ export default function PropLedger() {
         >
         <LazyPane minHeight={400}>
           <LadderPage
-            dataVersion={nbaDataVersion}
-            players={nbaPlayerPool().map((p) => ({ id: p.id, name: p.name, team: p.team, pos: p.pos, espnId: p.espnId, games: nbaFeedGames(p) }))}
-            slate={(nbaScheduleCache && nbaScheduleCache.matchups) || []}
-            season={currentNBASeason()}
-            statusFor={(espnId) => NBA_ROSTER_STATUS[String(espnId)]}
-            logoFor={nbaTeamLogo}
-            onOpenProp={(p, market, line) => goToProp("nba", p.id, market, { name: p.name, line })}
+            nba={{
+              dataVersion: nbaDataVersion,
+              players: () => nbaPlayerPool().map((p) => ({ id: p.id, name: p.name, team: p.team, pos: p.pos, espnId: p.espnId, games: nbaFeedGames(p) })),
+              slate: (nbaScheduleCache && nbaScheduleCache.matchups) || [],
+              season: currentNBASeason(),
+              statusFor: (espnId) => NBA_ROSTER_STATUS[String(espnId)],
+              logoFor: nbaTeamLogo,
+              onOpenProp: (p, market, line) => goToProp("nba", p.id, market, { name: p.name, line }),
+            }}
+            nfl={{
+              dataVersion: nflDataVersion,
+              // Only the positions the ladder reads, so the pool's kickers and
+              // fullbacks are not merged and scanned for nothing.
+              players: () => nflPlayerPool().filter((p) => ["QB", "RB", "WR", "TE"].includes(p.pos)).map((p) => ({
+                id: p.id, name: p.name, team: p.team, pos: p.pos, espnId: p.espnId || NFL_ESPN_ID[p.id], games: nflFeedGames(p),
+              })),
+              // This week's games still to be played, one row each, from the
+              // live slate's per-team map (away side holds home: false).
+              games: Object.entries(NFL_LIVE_SLATE_BY_TEAM || {}).filter(([, v]) => !v.home && v.eventId)
+                .map(([abbr, v]) => ({ id: v.eventId, eventId: String(v.eventId), date: v.date, away: abbr, home: v.opp })),
+              season: currentNFLSeason(),
+              statusFor: (espnId) => NFL_ROSTER_STATUS[String(espnId)],
+              isStarter: nflStarterSet() ? (espnId) => nflStarterSet().has(String(espnId)) : null,
+              logoFor: nflTeamLogo,
+              onOpenProp: (p, market, line) => goToProp("nfl", p.id, market, { name: p.name, line }),
+            }}
             onOpenScorecard={() => setPage("scorecard")}
           />
         </LazyPane>

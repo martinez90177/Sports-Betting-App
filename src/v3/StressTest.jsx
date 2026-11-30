@@ -27,24 +27,25 @@ function headline(res, marketShort) {
     };
   }
   if (res.verdict === "untested") {
-    return { color: "var(--text)", text: "Not enough bad nights to judge", sub: `Fewer than 5 games in each test for ${lineTxt}.` };
+    return { color: "var(--text)", text: res.sport === "nfl" ? "Not enough bad games to judge" : "Not enough bad nights to judge", sub: `Fewer than 5 games in each test for ${lineTxt}.` };
   }
+  const bad = res.sport === "nfl" ? "bad games" : "bad nights";
   const tested = res.tests.filter((t) => t.gate != null && t.status === "pass");
   const floor = tested.slice().sort((a, b) => a.rate - b.rate)[0];
   return {
     color: "var(--pos)",
-    text: res.untested.length ? `Holds on the bad nights tested` : "Holds up on the bad nights",
+    text: res.untested.length ? `Holds on the ${bad} tested` : `Holds up on the ${bad}`,
     sub: floor ? `${lineTxt}: weakest test is ${floor.label.toLowerCase()} at ${floor.hits} of ${floor.n}.` : lineTxt,
   };
 }
 
 const fmt = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
-function Cushion({ c, line, isPhone }) {
+function Cushion({ c, line, isPhone, unit = "night" }) {
   const cells = [
-    { k: "Worst of last " + c.n, v: `${fmt(c.floor)} · ${fmt(c.second)}`, sub: "lowest two nights", color: c.floor > line ? "var(--pos)" : "var(--text)" },
-    { k: "Sweats", v: `${c.near} of ${c.n}`, sub: "within 2 of the line", color: c.near >= 3 ? "var(--neg)" : "var(--text)" },
-    { k: "Typical margin", v: `${c.median > 0 ? "+" : c.median < 0 ? "−" : ""}${fmt(Math.abs(c.median))}`, sub: "middle night", color: c.median > 0 ? "var(--pos)" : "var(--neg)" },
-    { k: "Cushion rung", v: c.rung != null ? `${fmt(c.rung)}` : "—", sub: "3 under his floor", color: "var(--text)" },
+    { k: "Worst of last " + c.n, v: `${fmt(c.floor)} · ${fmt(c.second)}`, sub: `lowest two ${unit}s`, color: c.floor > line ? "var(--pos)" : "var(--text)" },
+    { k: "Sweats", v: `${c.near} of ${c.n}`, sub: `within ${c.nearWidth ?? 2} of the line`, color: c.near >= 3 ? "var(--neg)" : "var(--text)" },
+    { k: "Typical margin", v: `${c.median > 0 ? "+" : c.median < 0 ? "−" : ""}${fmt(Math.abs(c.median))}`, sub: `middle ${unit}`, color: c.median > 0 ? "var(--pos)" : "var(--neg)" },
+    { k: "Cushion rung", v: c.rung != null ? `${fmt(c.rung)}` : "—", sub: `${c.pad ?? 3} under his floor`, color: "var(--text)" },
   ];
   return (
     <div style={{ display: "grid", gridTemplateColumns: isPhone ? "1fr 1fr" : "repeat(4, 1fr)", gap: 8 }}>
@@ -112,7 +113,7 @@ export default function StressTest({ result, marketShort, isPhone = false, pace 
     <div style={card}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
         <span style={{ fontSize: 14, fontWeight: 650 }}>Stress test</span>
-        <span style={{ fontSize: 12, color: "var(--dim)" }}>{isPhone ? "the bad nights · last 2 seasons" : "how this line did when things went wrong · last two seasons"}</span>
+        <span style={{ fontSize: 12, color: "var(--dim)" }}>{isPhone ? `the ${result.sport === "nfl" ? "bad games" : "bad nights"} · last 2 seasons` : "how this line did when things went wrong · last two seasons"}</span>
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
@@ -120,7 +121,7 @@ export default function StressTest({ result, marketShort, isPhone = false, pace 
         <span style={{ fontSize: 12.5, color: "var(--text-2)" }}>{h.sub}</span>
       </div>
 
-      {result.cushion && <Cushion c={result.cushion} line={result.line} isPhone={isPhone} />}
+      {result.cushion && <Cushion c={result.cushion} line={result.line} isPhone={isPhone} unit={result.sport === "nfl" ? "game" : "night"} />}
 
       <div style={{ display: "flex", flexDirection: "column" }}>
         {result.tests.map((t) => {
@@ -161,7 +162,7 @@ export default function StressTest({ result, marketShort, isPhone = false, pace 
       {pace && pace.games.length >= 3 && <CashPace pace={pace} line={result.line} isPhone={isPhone} />}
 
       <span style={{ fontSize: 11.5, color: "var(--dim)" }}>
-        Every game he played, all minutes, against {result.all.hits} of {result.all.n} ({pct(result.all.rate)}) overall. Fewer than 5 games in a test is shown, not graded.
+        {result.sport === "nfl" ? "Every game he had a touch in" : "Every game he played, all minutes"}, against {result.all.hits} of {result.all.n} ({pct(result.all.rate)}) overall. Fewer than 5 games in a test is shown, not graded.
       </span>
     </div>
   );
