@@ -489,6 +489,10 @@ img { max-width: 100%; }
      Again min-height only: nothing here changes width or type. */
   [role="button"], [role="tab"] {
     min-height: 44px;
+    /* The taller box has to centre what is in it, or a chip's label sits on
+       its top edge. align-content centres a block's content; on a flex row
+       that does not wrap it changes nothing. */
+    align-content: center;
   }
 }
 /* Legacy aliases, remapped to the v2 system rather than hunted down at every

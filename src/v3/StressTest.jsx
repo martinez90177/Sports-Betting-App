@@ -41,9 +41,9 @@ const fmt = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 function Cushion({ c, line, isPhone }) {
   const cells = [
     { k: "Worst of last " + c.n, v: `${fmt(c.floor)} · ${fmt(c.second)}`, sub: "lowest two nights", color: c.floor > line ? "var(--pos)" : "var(--text)" },
-    { k: "Sweats", v: `${c.near} of ${c.n}`, sub: "finished within 2 of the line", color: c.near >= 3 ? "var(--neg)" : "var(--text)" },
-    { k: "Typical margin", v: `${c.median > 0 ? "+" : c.median < 0 ? "−" : ""}${fmt(Math.abs(c.median))}`, sub: "middle night vs the line", color: c.median > 0 ? "var(--pos)" : "var(--neg)" },
-    { k: "Cushion rung", v: c.rung != null ? `${fmt(c.rung)}` : "—", sub: "about 3 under his floor", color: "var(--text)" },
+    { k: "Sweats", v: `${c.near} of ${c.n}`, sub: "within 2 of the line", color: c.near >= 3 ? "var(--neg)" : "var(--text)" },
+    { k: "Typical margin", v: `${c.median > 0 ? "+" : c.median < 0 ? "−" : ""}${fmt(Math.abs(c.median))}`, sub: "middle night", color: c.median > 0 ? "var(--pos)" : "var(--neg)" },
+    { k: "Cushion rung", v: c.rung != null ? `${fmt(c.rung)}` : "—", sub: "3 under his floor", color: "var(--text)" },
   ];
   return (
     <div style={{ display: "grid", gridTemplateColumns: isPhone ? "1fr 1fr" : "repeat(4, 1fr)", gap: 8 }}>
@@ -65,11 +65,11 @@ export default function StressTest({ result, marketShort, isPhone = false }) {
     <div style={card}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
         <span style={{ fontSize: 14, fontWeight: 650 }}>Stress test</span>
-        <span style={{ fontSize: 12, color: "var(--dim)" }}>how this line did when things went wrong · last two seasons</span>
+        <span style={{ fontSize: 12, color: "var(--dim)" }}>{isPhone ? "the bad nights · last 2 seasons" : "how this line did when things went wrong · last two seasons"}</span>
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-        <span style={{ fontSize: 18, fontWeight: 700, color: h.color }}>{h.text}</span>
+        <span style={{ fontSize: isPhone ? 16.5 : 18, fontWeight: 700, lineHeight: 1.3, color: h.color }}>{h.text}</span>
         <span style={{ fontSize: 12.5, color: "var(--text-2)" }}>{h.sub}</span>
       </div>
 

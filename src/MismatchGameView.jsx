@@ -280,7 +280,7 @@ function SoftSpot({ r }) {
         padding: "10px 12px", borderTop: "1px solid var(--line)", marginTop: -1,
       }}
     >
-      <span style={{ fontSize: 12, color: "var(--text-2)", textTransform: "uppercase", letterSpacing: "0.01em", lineHeight: 1.35, minWidth: 0 }}>
+      <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text)", lineHeight: 1.35, minWidth: 0 }}>
         {rowLabel(r)}
       </span>
       <span style={{ textAlign: "right", whiteSpace: "nowrap" }}>

@@ -377,6 +377,14 @@ function micro(extra) {
 // On a phone the filter rows swipe sideways instead of wrapping: wrapped, the
 // sixteen game pills alone ran to eight rows, and the bar is sticky, so it
 // covered two-thirds of the screen for the whole scroll.
+// A sideways row of chips fades out at the right edge, so the last chip reads
+// as "more this way" rather than as one cut in half.
+const edgeFade = {
+  marginRight: -14, paddingRight: 28,
+  WebkitMaskImage: "linear-gradient(to right, #000 calc(100% - 36px), transparent)",
+  maskImage: "linear-gradient(to right, #000 calc(100% - 36px), transparent)",
+};
+
 function swipeRow(narrow) {
   return narrow
     ? { flexWrap: "nowrap", overflowX: "auto", WebkitOverflowScrolling: "touch", paddingBottom: 2 }
@@ -412,7 +420,7 @@ function Filter({ label, on, onClick, tone, size }) {
       className="pp-mono"
       style={{
         flex: "none",
-        fontSize: sm ? 10 : 11, letterSpacing: "0.02em", padding: sm ? "5px 9px" : "7px 12px", borderRadius: sm ? 6 : 8,
+        fontSize: sm ? 11.5 : 12.5, fontWeight: 600, padding: sm ? "6px 10px" : "7px 13px", borderRadius: sm ? 8 : 9, justifyContent: "center", boxSizing: "border-box",
         cursor: "pointer", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 6,
         border: `1px solid ${on ? (tone || "var(--amber)") : sm ? "transparent" : "var(--line)"}`,
         background: on ? "var(--amber-dim)" : sm ? "var(--surface-2)" : "var(--bg)",
@@ -436,11 +444,11 @@ function FilterGroup({ label, hint, narrow, first, children }) {
         borderTop: first ? "none" : "1px solid var(--line)",
       }}
     >
-      <div style={{ ...micro({ fontSize: 9.5, color: "var(--text-2)" }), marginBottom: narrow ? 7 : 0 }}>
+      <div style={{ ...micro({ fontSize: 10.5, fontWeight: 600, color: "var(--text-2)" }), marginBottom: narrow ? 8 : 0, display: narrow ? "flex" : "block", alignItems: "baseline", gap: 6 }}>
         {label}
-        {hint ? <div style={{ fontSize: 9, color: "var(--dim)", letterSpacing: "0.03em", marginTop: 2 }}>{hint}</div> : null}
+        {hint ? <div style={{ fontSize: narrow ? 10.5 : 9, color: "var(--dim)", textTransform: "none", letterSpacing: 0, fontWeight: 500, marginTop: narrow ? 0 : 2 }}>{narrow ? `· ${hint}` : hint}</div> : null}
       </div>
-      <div className={narrow ? "nsb" : undefined} style={{ display: "flex", gap: 6, ...swipeRow(narrow) }}>
+      <div className={narrow ? "nsb" : undefined} style={{ display: "flex", gap: 6, ...swipeRow(narrow), ...(narrow ? edgeFade : {}) }}>
         {children}
       </div>
     </div>
@@ -879,6 +887,52 @@ function CompactRow({ card, form, allowed, narrow, onOpen }) {
     </span>
   ) : null;
   const defText = d ? `${rankText(d)}` : "unranked";
+  // The phone: three short lines instead of one squeezed one -- who and how
+  // soft, what and against whom, then the two records spelled out.
+  if (narrow) {
+    const stat = (k, v) => (
+      <span style={{ display: "inline-flex", alignItems: "baseline", gap: 5, padding: "3px 8px", borderRadius: 7, background: "var(--bg)", border: "1px solid var(--line)", whiteSpace: "nowrap" }}>
+        <span style={{ fontSize: 11, color: "var(--dim)" }}>{k}</span>{v}
+      </span>
+    );
+    return (
+      <div
+        id={cardAnchor(card.id)}
+        role="button" tabIndex={0} aria-expanded={false}
+        onClick={open}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } }}
+        style={{
+          display: "flex", gap: 12, alignItems: "flex-start", cursor: "pointer", padding: "12px 14px", borderRadius: 12,
+          background: "var(--surface-1)", border: "1px solid var(--line)", borderLeft: `4px solid ${tier.color}`, scrollMarginTop: 90,
+        }}
+      >
+        <PlayerAvatar
+          name={card.player.name} alt={card.player.name} sport="nfl" team={card.team} espnId={card.player.espnId}
+          status={card.status} size={40} surface="var(--surface-1)" dimmed={card.status === "out"}
+        />
+        <div style={{ flex: 1, minWidth: 0, display: "grid", gap: 5 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+            <span style={{ fontWeight: 700, fontSize: 15.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{card.player.name}</span>
+            <span style={{ marginLeft: "auto", flex: "none", fontSize: 10.5, fontWeight: 700, letterSpacing: "0.04em", padding: "3px 7px", borderRadius: 6, color: tier.color, border: `1px solid ${tier.color}` }}>{tier.label}</span>
+          </div>
+          <div style={{ fontSize: 13, color: "var(--text-2)" }}>
+            <span style={{ color: "var(--amber-ink)", fontWeight: 600 }}>{card.market}</span>
+            {floor && !sum.td ? <span style={{ color: "var(--text)" }}> {lineText}</span> : null}
+            {" "}· vs {card.opp}{d ? <span style={{ color: "var(--pos)", fontWeight: 600 }}> {rankText(d).replace(" of 32", "")}</span> : ""}
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", fontSize: 13, fontVariantNumeric: "tabular-nums" }}>
+            <StatusTag status={card.status} />
+            {floor ? (
+              <>
+                {stat("Last 10", <b style={{ color: hitTone(floor.hits, floor.n) }}>{floor.hits}/{floor.n}</b>)}
+                {sum.slots?.length ? stat(`${card.opp} allowed`, <b style={{ color: hitTone(sum.defHits, sum.slots.length) }}>{sum.defHits}/{sum.slots.length}</b>) : null}
+              </>
+            ) : <span style={{ fontSize: 12, color: "var(--dim)" }}>{form === undefined ? "Reading his log…" : sum?.td ? lineText : "No floor line yet"}</span>}
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div
       id={cardAnchor(card.id)}
@@ -1591,7 +1645,7 @@ export default function MismatchReportPage({ onOpenProp, onViewGameProps, fetchL
           )}
 
           {sheet && (
-            <div role="tablist" aria-label="View" style={{ display: "inline-flex", gap: 4, marginTop: 20, padding: 4, borderRadius: 10, border: "1px solid var(--line)", background: "var(--surface-1)" }}>
+            <div role="tablist" aria-label="View" style={{ display: narrow ? "flex" : "inline-flex", gap: 4, marginTop: 20, padding: 4, borderRadius: 12, border: "1px solid var(--line)", background: "var(--surface-1)" }}>
               {[["game", "Game view"], ["player", "Player view"]].map(([id, label]) => (
                 <span
                   key={id} role="tab" tabIndex={0} aria-selected={view === id}
@@ -1599,7 +1653,8 @@ export default function MismatchReportPage({ onOpenProp, onViewGameProps, fetchL
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setView(id); } }}
                   className="pp-mono"
                   style={{
-                    fontSize: 11, letterSpacing: "0.02em", padding: "7px 14px", borderRadius: 7, cursor: "pointer",
+                    flex: narrow ? 1 : "none", display: "flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box",
+                    fontSize: 13, fontWeight: 600, padding: "8px 16px", borderRadius: 9, cursor: "pointer",
                     background: view === id ? "var(--amber-dim)" : "transparent",
                     color: view === id ? "var(--amber-ink)" : "var(--text-2)",
                     border: `1px solid ${view === id ? "var(--amber)" : "transparent"}`,
@@ -1619,7 +1674,7 @@ export default function MismatchReportPage({ onOpenProp, onViewGameProps, fetchL
 
       {data?.ready && sheet && view === "game" && (
         <div style={{ marginTop: 18 }}>
-          <div className={narrow ? "nsb" : undefined} style={{ display: "flex", gap: 6, ...swipeRow(narrow), marginBottom: 14 }}>
+          <div className={narrow ? "nsb" : undefined} style={{ display: "flex", gap: 6, ...swipeRow(narrow), ...(narrow ? { ...edgeFade, marginRight: -16 } : {}), marginBottom: 14 }}>
             <Filter label="All games" on={!win} onClick={() => setWin(null)} />
             {windows.map((w) => <Filter key={w} label={w} on={win === w} onClick={() => setWin((v) => (v === w ? null : w))} />)}
           </div>
@@ -1649,7 +1704,9 @@ export default function MismatchReportPage({ onOpenProp, onViewGameProps, fetchL
               as one bordered panel until the top one sticks. */}
           <div
             style={{
-              position: "sticky", top: 0, zIndex: 5, marginTop: 24,
+              // Pinned on a wide screen only: on a phone the panel is a quarter of
+              // the screen, and pinned it covered the cards it filters.
+              position: narrow ? "relative" : "sticky", top: 0, zIndex: 5, marginTop: 24,
               background: "var(--bg)", paddingTop: 8,
             }}
           >
