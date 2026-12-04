@@ -53,6 +53,7 @@ import StressTest from "./v3/StressTest.jsx";
 import { stressTest } from "./lib/stressTest.js";
 import { stressTestNFL } from "./lib/stressTestNFL.js";
 import { isMainMarketRow } from "./lib/mainMarkets.js";
+import { fetchDkMainLinesMany, eventIdsInWindow, gradeOnDkLines } from "./lib/dkLines.js";
 import OpportunityShare from "./v3/OpportunityShare.jsx";
 import { fetchTeamLineHistory } from "./lib/gameLines.js";
 import { fetchBookMilestones, bookPriceForOver, nearestBookOver } from "./lib/espnProps.js";
@@ -17569,6 +17570,9 @@ function buildWNBAFeedRows() {
         opps: games.map((g) => g.opp),
         // Parallel too: the Board's track record replays each game by date.
         dates: games.map((g) => g.date),
+        // ESPN event ids, parallel: the track record finds DraftKings' line
+        // for each finished game by them (lib/dkLines.js).
+        eventIds: games.map((g) => g.eventId || null),
         values, line, isBinary, variance,
         // How much of the game this player is actually on the floor for --
         // see lib/role.js. Role, not popularity: there is no wagering feed.
@@ -20097,53 +20101,11 @@ function flipFeedRowToUnder(r) {
 // ties count as hits), so a real hot streak still prices as a favorite
 // (negative) and a cold one as an underdog (positive), the way a book's line
 // actually behaves, instead of every row skewing to the same side.
-// How the board's kind of prop actually did, game by game, over the last week
-// (two for the NFL). Each finished game in the window is replayed with only
-// what was known before it: the line the feed would have set off the log up
-// to that game, and whether the player had cleared it in 8 or more of his
-// previous 10. Every one that had is graded against the game that followed.
-// Measured from the same logs the feed reads -- no stored picks, nothing
-// projected -- so it is a record of the method, not of anyone's bets.
-// The board's own exclusions apply (see boardPageRows): no basketball 0.5
-// lines, nothing under half the player's recent average.
+// The Board's track record window: the last week (two for the NFL). Graded on
+// DraftKings' real posted lines by lib/dkLines.js. It used to grade on the
+// line above, the player's own median, which a player in form clears far more
+// often than a book's number (70-75% against roughly 50%).
 const TRACK_DAYS = { nba: 7, wnba: 7, nfl: 14 };
-function feedTrackRecord(rows, sport, now = Date.now()) {
-  const days = TRACK_DAYS[sport];
-  if (!days) return null;
-  const cutoff = ET_DAY_FMT.format(new Date(now - days * 24 * 60 * 60 * 1000));
-  const basketball = sport === "nba" || sport === "wnba";
-  let n = 0;
-  let hits = 0;
-  const byMarket = new Map();
-  rows.forEach((r) => {
-    const { values, dates } = r;
-    if (!values || !dates || values.length !== dates.length) return;
-    for (let i = 10; i < values.length; i++) {
-      const d = dates[i];
-      if (!d || d < cutoff) continue;
-      const prior = values.slice(0, i);
-      const line = r.isBinary ? 0.5 : fairFeedLine(prior);
-      const cleared = r.isBinary ? (v) => v === 1 : (v) => v > line;
-      const last10 = prior.slice(-10);
-      if (last10.filter(cleared).length < 8) continue;
-      if (!r.isBinary) {
-        if (basketball && line <= 0.5) continue;
-        const avg = last10.reduce((a, b) => a + b, 0) / last10.length;
-        if (avg > 0 && line < avg * 0.5) continue;
-      }
-      const won = cleared(values[i]);
-      n += 1;
-      if (won) hits += 1;
-      const k = r.marketLabel || r.marketId;
-      const m = byMarket.get(k) || { label: k, n: 0, hits: 0 };
-      m.n += 1;
-      if (won) m.hits += 1;
-      byMarket.set(k, m);
-    }
-  });
-  return { sport, days, n, hits, markets: [...byMarket.values()].sort((a, b) => b.n - a.n) };
-}
-
 function fairFeedLine(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = sorted[Math.floor((sorted.length - 1) / 2)];
@@ -20623,6 +20585,9 @@ function buildNBAFeedRows() {
         opps: games.map((g) => g.opp),
         // Parallel too: the Board's track record replays each game by date.
         dates: games.map((g) => g.date),
+        // ESPN event ids, parallel: the track record finds DraftKings' line
+        // for each finished game by them (lib/dkLines.js).
+        eventIds: games.map((g) => g.eventId || null),
         values, line, isBinary, variance,
         // How much of the game this player is actually on the floor for --
         // see lib/role.js. Role, not popularity: there is no wagering feed.
@@ -20791,6 +20756,9 @@ function buildNFLFeedRows() {
         opps: games.map((g) => g.opp),
         // Parallel too: the Board's track record replays each game by date.
         dates: games.map((g) => g.date),
+        // ESPN event ids, parallel: the track record finds DraftKings' line
+        // for each finished game by them (lib/dkLines.js).
+        eventIds: games.map((g) => g.eventId || null),
         values, line, isBinary, variance,
         // How much of the game this player is actually on the floor for --
         // see lib/role.js. Role, not popularity: there is no wagering feed.
@@ -26374,16 +26342,20 @@ function playerNameForRoute(sport, id) {
   }
 }
 
-// The Board's track record strip (see feedTrackRecord). Absent until there is
+// The Board's track record strip (see gradeOnDkLines in lib/dkLines.js). Absent until there is
 // something graded: an empty record is not news.
 function BoardTrackRecord({ track, isPhone, onOpenScorecard }) {
-  if (!track || !track.n) return null;
-  const rate = track.hits / track.n;
-  const tone = rate >= 0.7 ? "var(--pos)" : rate >= 0.55 ? "var(--status-questionable, #e8b13a)" : "var(--neg)";
-  const markets = track.markets.filter((m) => m.n >= 5).slice(0, isPhone ? 3 : 5);
+  if (!track) return null;
+  if (!track.loading && !track.n) return null;
+  const rate = track.n ? track.hits / track.n : null;
+  // Against a real book line the over is a coin flip by design, so the scale
+  // is set there: 55%+ is beating the book, 50-55% about even, under 50% losing.
+  const tone = rate == null ? "var(--dim)" : rate >= 0.55 ? "var(--pos)" : rate >= 0.5 ? "var(--status-questionable, #e8b13a)" : "var(--neg)";
+  const markets = (track.markets || []).filter((m) => m.n >= 5).slice(0, isPhone ? 3 : 5);
+  const base = track.baseline && track.baseline.n ? track.baseline : null;
   return (
     <div
-      title={`Every prop that had cleared in 8 or more of its last 10 games going into a game in the last ${track.days} days, at the line the feed set from the games before it, graded against that game's box score. Players on today's rosters.`}
+      title={`DraftKings' posted main line for every finished game in the last ${track.days} days. A prop counts when the player had cleared that exact number in 8 or more of his previous 10 games; it is graded on whether he went over it. Players on today's rosters.`}
       style={{
         margin: isPhone ? "12px 14px 0" : "16px 24px 0",
         padding: isPhone ? "12px 14px" : "14px 20px",
@@ -26393,12 +26365,21 @@ function BoardTrackRecord({ track, isPhone, onOpenScorecard }) {
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
         <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.04em", color: "var(--dim)", textTransform: "uppercase" }}>
-          {`${track.sport ? `${track.sport.toUpperCase()} · ` : ""}How 8-of-10 props did · last ${track.days} days`}
+          {`${track.sport ? `${track.sport.toUpperCase()} · ` : ""}8-of-10 overs on DraftKings lines · last ${track.days} days`}
         </span>
-        <span style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-          <span style={{ fontSize: isPhone ? 22 : 26, fontWeight: 700, color: tone, fontVariantNumeric: "tabular-nums" }}>{Math.round(rate * 100)}%</span>
-          <span style={{ fontSize: 13, color: "var(--text-2, var(--dim))", fontVariantNumeric: "tabular-nums" }}>{`${track.hits} of ${track.n} cleared`}</span>
-        </span>
+        {track.loading ? (
+          <span style={{ fontSize: 13, color: "var(--dim)" }}>Loading DraftKings' lines for recent games…</span>
+        ) : (
+          <span style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+            <span style={{ fontSize: isPhone ? 22 : 26, fontWeight: 700, color: tone, fontVariantNumeric: "tabular-nums" }}>{Math.round(rate * 100)}%</span>
+            <span style={{ fontSize: 13, color: "var(--text-2, var(--dim))", fontVariantNumeric: "tabular-nums" }}>{`${track.hits} of ${track.n} went over`}</span>
+            {base && (
+              <span style={{ fontSize: 12, color: "var(--dim)", fontVariantNumeric: "tabular-nums" }}>
+                {`· every DK line: ${Math.round((base.hits / base.n) * 100)}% over`}
+              </span>
+            )}
+          </span>
+        )}
       </div>
       {markets.length > 0 && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -27271,14 +27252,41 @@ export default function PropLedger() {
   const findingsRows = boardPageRows;
 
   // The track record above the board: the whole league's log, not tonight's
-  // slate, replayed over the last week (see feedTrackRecord).
-  const boardTrack = useMemo(() => {
+  // slate, replayed over the last week.
+  // Graded on DraftKings' real main lines for those games (lib/dkLines.js),
+  // fetched once per finished game and kept.
+  const boardTrackRows = useMemo(() => {
     if (page !== "board") return null;
-    if (boardSport === "nba") return feedTrackRecord(buildNBAFeedRows(), "nba");
-    if (boardSport === "wnba") return feedTrackRecord(buildWNBAFeedRows(), "wnba");
-    if (boardSport === "nfl") return feedTrackRecord(buildNFLFeedRows(), "nfl");
+    if (boardSport === "nba") return buildNBAFeedRows();
+    if (boardSport === "wnba") return buildWNBAFeedRows();
+    if (boardSport === "nfl") return buildNFLFeedRows();
     return null;
   }, [page, boardSport, nflDataVersion, wnbaDataVersion, nbaDataVersion]);
+  const boardTrackCutoff = useMemo(() => {
+    const days = TRACK_DAYS[boardSport];
+    return days ? ET_DAY_FMT.format(new Date(Date.now() - days * 864e5)) : null;
+  }, [boardSport]);
+  const [boardDkLines, setBoardDkLines] = useState({ sport: null, lines: {}, done: false });
+  const boardTrackIdsKey = useMemo(
+    () => (boardTrackRows && boardTrackCutoff ? eventIdsInWindow(boardTrackRows, boardTrackCutoff).sort().join(",") : ""),
+    [boardTrackRows, boardTrackCutoff]
+  );
+  React.useEffect(() => {
+    if (!boardTrackIdsKey) return undefined;
+    let alive = true;
+    const sport = boardSport;
+    setBoardDkLines((prev) => (prev.sport === sport ? { ...prev, done: false } : { sport, lines: {}, done: false }));
+    fetchDkMainLinesMany(sport, boardTrackIdsKey.split(",")).then((lines) => {
+      if (alive) setBoardDkLines({ sport, lines, done: true });
+    });
+    return () => { alive = false; };
+  }, [boardTrackIdsKey, boardSport]);
+  const boardTrack = useMemo(() => {
+    if (!boardTrackRows || !boardTrackCutoff) return null;
+    const days = TRACK_DAYS[boardSport];
+    if (boardDkLines.sport !== boardSport || !boardDkLines.done) return { sport: boardSport, days, loading: true, n: 0 };
+    return { ...gradeOnDkLines(boardTrackRows, boardSport, boardDkLines.lines, boardTrackCutoff), days };
+  }, [boardTrackRows, boardTrackCutoff, boardDkLines, boardSport]);
 
   // The day's slate for whichever league the board is showing, keyed by team
   // abbreviation.
@@ -28176,7 +28184,7 @@ export default function PropLedger() {
         <LazyPane minHeight={400}>
           <ScorecardPage
             dataVersion={nbaDataVersion}
-            players={nbaPlayerPool().map((p) => ({ id: p.id, name: p.name, team: p.team, games: nbaFeedGames(p) }))}
+            players={nbaPlayerPool().map((p) => ({ id: p.id, espnId: p.espnId, name: p.name, team: p.team, games: nbaFeedGames(p) }))}
           />
         </LazyPane>
         </MaybeV3Shell>

@@ -1,16 +1,20 @@
-// The scorecard: how the site's own method did, replayed over finished games.
+// The scorecard: how the site's method did, replayed over finished games.
 //
-// For every NBA game in the window, each player's props are rebuilt from only
-// what was known before tip: the feed's line off his earlier games, his last-10
-// record at that line, and the stress test on his earlier games. Every prop
-// that had cleared 8 or more of its last 10 is graded against the game that
-// followed. Nothing is stored and nothing is projected -- it is the same logs
-// the feed reads, so anyone can check it.
+// Graded on DraftKings' real main lines (lib/dkLines.js). For every NBA game in
+// the window where the book posted a line for the player, his last-10 record
+// at that exact number is read from the games before it; every prop that had
+// cleared 8 or more of the 10 is graded on whether he went over. `baseline` is
+// every posted line, so the page can say how often the over hits at all.
 //
-// The board's own exclusions apply: no 0.5 lines, nothing under half the
-// player's recent average (a line the log almost never misses says little).
+// It used to grade on a line the app made up (his median, minus a half), which
+// a player in form clears far more often than a book's number: 70-75% where the
+// real lines run near 50% (Alex, Dec 4).
+//
+// The ladder section still builds its own rungs (his second-worst of the last
+// 10): it tests whether the stress test separates rungs, not book lines.
 
 import { stressTest } from "./stressTest.js";
+import { isMainMarketRow } from "./mainMarkets.js";
 
 export const SCORE_MARKETS = [
   { id: "pts", label: "Points", get: (g) => g.pts },
@@ -24,11 +28,16 @@ export const SCORE_MARKETS = [
 
 const ET_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
 
-// The feed's line: the player's own median, minus a half step.
-function fairLine(values) {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = sorted[Math.floor((sorted.length - 1) / 2)];
-  return Math.max(0.5, mid - 0.5);
+export const scorecardCutoff = (days, now = Date.now()) => ET_DAY.format(new Date(now - days * 864e5));
+
+// Event ids of every game in the window, for fetching their DraftKings lines.
+export function scorecardEventIds(players, days, now = Date.now()) {
+  const cutoff = scorecardCutoff(days, now);
+  const ids = new Set();
+  (players || []).forEach((p) => (p.games || []).forEach((g) => {
+    if (g.eventId && g.date && g.date >= cutoff && (g.minutes || 0) > 0) ids.add(String(g.eventId));
+  }));
+  return [...ids];
 }
 
 const tally = () => ({ n: 0, hits: 0 });
@@ -51,9 +60,10 @@ function ladderRung(prior, get) {
 }
 const add = (t, won) => { t.n += 1; if (won) t.hits += 1; };
 
-export function buildScorecard(players, { days = 30, now = Date.now() } = {}) {
-  const cutoff = ET_DAY.format(new Date(now - days * 864e5));
+export function buildScorecard(players, { days = 30, now = Date.now(), dkLines = {} } = {}) {
+  const cutoff = scorecardCutoff(days, now);
   const overall = tally();
+  const baseline = tally();
   const bands = { 10: tally(), 9: tally(), 8: tally() };
   // The stress test is built for rungs well under a player's usual, so it is
   // checked on ladder-style rungs; at the feed's median line nearly every prop fails it.
@@ -77,15 +87,13 @@ export function buildScorecard(players, { days = 30, now = Date.now() } = {}) {
             add(ladder[stL ? stL.verdict : "untested"], wonL);
           }
         }
-        const vals = prior.map(m.get);
-        const line = fairLine(vals);
-        if (line <= 0.5) return;
-        const last10 = vals.slice(-10);
-        const cleared = last10.filter((v) => v > line).length;
-        if (cleared < 8) return;
-        const avg = last10.reduce((a, b) => a + b, 0) / 10;
-        if (avg > 0 && line < avg * 0.5) return;
+        const ev = game.eventId && dkLines[String(game.eventId)];
+        const line = ev && p.espnId && ev[String(p.espnId)] && ev[String(p.espnId)][m.id];
+        if (!Number.isFinite(line) || !isMainMarketRow("nba", { marketId: m.id, line })) return;
         const won = m.get(game) > line;
+        add(baseline, won);
+        const cleared = prior.slice(-10).map(m.get).filter((v) => v > line).length;
+        if (cleared < 8) return;
         add(overall, won);
         add(bands[cleared], won);
         add(byMarket.get(m.id), won);
@@ -97,7 +105,7 @@ export function buildScorecard(players, { days = 30, now = Date.now() } = {}) {
   });
 
   return {
-    days, overall, ladder,
+    days, overall, baseline, ladder,
     bands: [10, 9, 8].map((k) => ({ cleared: k, claim: k / 10, ...bands[k] })),
     markets: [...byMarket.values()].filter((m) => m.n).sort((a, b) => b.n - a.n),
     byDay: [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)),
