@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import PlayerAvatar from "./PlayerAvatar.jsx";
 import useIsNarrow from "./lib/useIsNarrow.js";
 import { fetchBookMilestones } from "./lib/espnProps.js";
+import { fetchNbaSlate } from "./lib/gamesData.js";
 import { ladderCandidates, assembleLadder, fmtAmerican, MAX_LEGS, NBA_LADDER, NFL_LADDER } from "./lib/ladderBuilder.js";
 
 // Tonight's ladder: the safest alt-line overs on the NBA or NFL slate, at
@@ -139,11 +140,34 @@ export default function LadderPage({ nba, nfl, onOpenScorecard }) {
     return () => { alive = false; };
   }, [ids, sport]);
 
+  // Tonight's DraftKings spreads (NBA), so the blowout check reads this game.
+  const [spreads, setSpreads] = useState({});
+  const firstDay = games[0] ? dayKey(games[0].date) : null;
+  useEffect(() => {
+    if (sport !== "nba" || !firstDay) { setSpreads({}); return undefined; }
+    let alive = true;
+    fetchNbaSlate(firstDay).then((res) => {
+      if (!alive || !res || !res.games) return;
+      const out = {};
+      res.games.forEach((g) => {
+        const sp = g.lines && g.lines.spread;
+        if (!sp || sp.home == null) return;
+        out[String(g.espnEventId)] = { [g.home.abbr]: sp.home, [g.away.abbr]: sp.away ?? -sp.home };
+      });
+      setSpreads(out);
+    });
+    return () => { alive = false; };
+  }, [sport, firstDay]);
+  const spreadFor = (eventId, team) => {
+    const s = spreads[String(eventId)];
+    return s && Number.isFinite(s[team]) ? s[team] : null;
+  };
+
   // Keyed on the data version rather than the players array, which the parent
   // rebuilds on every render.
   const pool = useMemo(
-    () => (boards ? ladderCandidates({ players: players(), games, milestonesByEvent: boards, season, statusFor, isStarter, defRankOf, cfg }) : null),
-    [boards, games, season, dataVersion, sport] // eslint-disable-line react-hooks/exhaustive-deps
+    () => (boards ? ladderCandidates({ players: players(), games, milestonesByEvent: boards, season, statusFor, isStarter, defRankOf, spreadFor, cfg }) : null),
+    [boards, games, season, dataVersion, sport, spreads] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const ticket = useMemo(
     () => (pool ? assembleLadder(pool.legs, target, { maxPerGame: games.length === 1 ? MAX_LEGS : 2, priced: cfg.priced, legCount: cfg.legs || MAX_LEGS }) : null),

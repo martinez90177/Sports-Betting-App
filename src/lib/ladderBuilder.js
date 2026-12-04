@@ -181,14 +181,30 @@ function gradeRungs(player, market, rungs, season, cfg, ctx) {
       if (!cfg.priced && mid != null && line < mid / 2) fails.push(`filler: under half his middle game (${mid})`);
     }
     let warning = null;
-    if (stress && stress.verdict === "fail") {
-      const t = stress.failed.slice().sort((a, b) => a.rate - b.rate)[0];
+    // The blowout check is about TONIGHT: past blowouts only matter when this
+    // game could be one (Alex, Dec 4: PHI -1.5 with four starters in is no
+    // blowout). Under 7 points it is ignored; 7 to 9.5, or a big favorite,
+    // it is a warning (top options on big favorites still cash, see the
+    // blowout study); a 10+ underdog is the case that sinks overs, and it can
+    // cut the leg. No line posted: a warning, never a cut.
+    const spread = ctx ? ctx.spread : null;
+    const blowoutMode = !ctx || !cfg.role ? "gate"
+      : spread == null ? "warn"
+      : Math.abs(spread) < 7 ? "ignore"
+      : spread >= 10 ? "gate" : "warn";
+    const failedTests = stress ? stress.failed.filter((t) => !(t.id === "blowout" && blowoutMode === "ignore")) : [];
+    if (stress && failedTests.length) {
+      const t = failedTests.slice().sort((a, b) => a.rate - b.rate)[0];
       const msg = `${t.label.toLowerCase()}: ${t.hits} of ${t.n}`;
       // NBA: a warning to show, unless the test is bad enough to cut the leg.
-      if (cfg.stressVeto != null && t.rate >= cfg.stressVeto) warning = msg;
+      const softBlowout = t.id === "blowout" && blowoutMode === "warn";
+      // In his usual role the floors already decide how few shots is too few;
+      // a low-shot night inside that role is shown, not used to cut the leg.
+      const softLowShots = t.id === "lowShots" && !!(ctx && cfg.role);
+      if ((cfg.stressVeto != null && t.rate >= cfg.stressVeto) || softBlowout || softLowShots) warning = msg;
       else fails.push(msg);
     }
-    const tested = stress ? stress.tests.filter((t) => t.gate != null && t.status !== "untested") : [];
+    const tested = stress ? stress.tests.filter((t) => t.gate != null && t.status !== "untested" && !(t.id === "blowout" && blowoutMode === "ignore")) : [];
     const weakest = tested.length ? Math.min(...tested.map((t) => t.rate)) : szn.rate;
     const quality = role && role.role.n
       ? 0.4 * role.role.rate + 0.1 * (role.venue.rate ?? role.role.rate) + 0.1 * (role.band && role.band.n ? role.band.rate : role.role.rate) + 0.4 * weakest
@@ -202,7 +218,25 @@ function gradeRungs(player, market, rungs, season, cfg, ctx) {
 }
 
 // game: { id, eventId, away, home, date }; milestones: ESPN/DraftKings board for it.
-export function ladderCandidates({ players, games, milestonesByEvent, season, statusFor, isStarter, defRankOf, cfg = NBA_LADDER }) {
+// The markets that fit how he is used, read off his usual-role games: a
+// Pts + Ast leg needs a real passer (5+ assists, or assists a quarter of the
+// total), a Pts + Reb leg a real rebounder (5+). Points and PRA fit anyone.
+// Alex, Dec 4: "he barely gets assists, yet you listed 25+ PA".
+function marketFits(market, sample) {
+  if (!sample || sample.length < 5) return true;
+  const avg = (f) => sample.reduce((a, g) => a + f(g), 0) / sample.length;
+  const ast = avg((g) => g.ast || 0);
+  const reb = avg((g) => (g.oreb || 0) + (g.dreb || 0));
+  const pts = avg((g) => g.pts || 0);
+  if (market.id === "pa") return ast >= 5 || ast / Math.max(1, pts + ast) >= 0.25;
+  if (market.id === "pr") return reb >= 5 || reb / Math.max(1, pts + reb) >= 0.25;
+  return true;
+}
+// Ranked the way Alex looks: PRA first for high-usage players, then the
+// two-stat combos, then points.
+const MARKET_ORDER = { pra: 0, pr: 1, pa: 2, pts: 3 };
+
+export function ladderCandidates({ players, games, milestonesByEvent, season, statusFor, isStarter, defRankOf, spreadFor, cfg = NBA_LADDER }) {
   const legs = [];
   const rejected = [];
   games.forEach((game) => {
@@ -227,9 +261,10 @@ export function ladderCandidates({ players, games, milestonesByEvent, season, st
           return;
         }
         const ctx = cfg.role
-          ? { role: roleContext({ player: p, team, players, statusFor, season }), home: team === game.home, opp, defRankOf }
+          ? { role: roleContext({ player: p, team, players, statusFor, season }), home: team === game.home, opp, defRankOf, spread: spreadFor ? spreadFor(game.eventId, team) : null }
           : null;
         const graded = cfg.markets.filter((m) => !m.pos || m.pos.includes(p.pos))
+          .filter((m) => !ctx || marketFits(m, ctx.role.sample))
           .flatMap((m) => (offers[m.id] ? gradeRungs(p, m, offers[m.id], season, cfg, ctx) : []));
         let ok = graded.filter((r) => r.ok);
         // Unpriced (NFL): each market's highest rung that clears every gate --
@@ -243,8 +278,19 @@ export function ladderCandidates({ players, games, milestonesByEvent, season, st
         } else {
           // The nearest miss, named: the in-band rung with the fewest gates failed.
           const inBand = cfg.priced ? graded.filter((r) => r.american >= cfg.priceShort && r.american <= cfg.priceLong) : graded;
-          const near = (inBand.length ? inBand : graded).sort((a, b) => a.fails.length - b.fails.length || b.quality - a.quality)[0];
-          rejected.push({ ...base, reason: near ? `${near.at}+ ${near.market.label}: ${near.fails[0]}` : "no rung in the ladder range" , rung: near || null });
+          // Each market at its safest in-range rung, then the market closest to
+          // passing (PRA first on a tie), with up to two reasons it missed.
+          const pool = inBand.length ? inBand : graded;
+          const safest = pool.filter((r) => !pool.some((o) => o.market.id === r.market.id && o.at < r.at));
+          const near = safest.sort((a, b) => a.fails.length - b.fails.length
+            || (MARKET_ORDER[a.market.id] ?? 9) - (MARKET_ORDER[b.market.id] ?? 9) || b.quality - a.quality)[0];
+          let reason = near ? `${near.at}+ ${near.market.label}: ${near.fails.slice(0, 2).join("; ")}` : "no rung in the ladder range";
+          // The safer rung below, when DraftKings prices it past the ladder's limit.
+          if (near && cfg.priced) {
+            const below = (offers[near.market.id] || []).filter((x) => x.at < near.at && x.american != null).sort((a, b) => b.at - a.at)[0];
+            if (below && below.american < cfg.priceShort) reason += `; ${below.at}+ is ${fmtAmerican(below.american)}, past ${cfg.priceShort}`;
+          }
+          rejected.push({ ...base, reason, rung: near || null });
         }
       });
     });
