@@ -27214,7 +27214,24 @@ export default function PropLedger() {
   const boardPageRows = useMemo(() => {
     if (boardSport === "mlb") return boardRows;
     const basketball = boardSport === "nba" || boardSport === "wnba";
+    // Basketball's slate is each team's NEXT game over a seven-day window, so
+    // a team off tonight brings Saturday's or Sunday's game onto the board,
+    // all under tonight's date (Dec 4 NBA Cup quarterfinals: 2 games tonight,
+    // 6 cards on the board). The Board and Findings are about the next night
+    // of games: keep the earliest Eastern day on the slate. A row with no
+    // date is kept rather than guessed at. The Prop Feed still has every row.
+    const etDay = (iso) => {
+      const t = Date.parse(iso);
+      return Number.isFinite(t) ? new Date(t).toLocaleDateString("en-CA", { timeZone: "America/New_York" }) : null;
+    };
+    const firstDay = basketball
+      ? boardRows.map((r) => etDay(r.date)).filter(Boolean).sort()[0] || null
+      : null;
     const kept = boardRows.filter((r) => {
+      if (firstDay) {
+        const d = etDay(r.date);
+        if (d && d !== firstDay) return false;
+      }
       // Side markets (longest plays, kickers, stocks, double-doubles) stay on
       // the Prop Feed; see lib/mainMarkets.js.
       if (!isMainMarketRow(boardSport, r)) return false;
