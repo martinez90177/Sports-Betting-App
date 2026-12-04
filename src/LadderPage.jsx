@@ -74,6 +74,7 @@ function RoleStats({ leg, weakest }) {
   const who = [
     ...(ctx.without || []).map((n) => `without ${n}`),
     ...(ctx.withs || []).map((n) => `with ${n}`),
+    ...(ctx.departed || []).map((n) => `since ${n} left`),
   ];
   return (
     <span style={{ display: "grid", gap: 6 }}>

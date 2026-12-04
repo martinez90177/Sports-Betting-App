@@ -7,8 +7,11 @@
 //      (his usage moves to someone). A key teammate who plays tonight -> only
 //      games with him (Mitchell with Harden). Each is applied only while the
 //      sample stays big enough to read, and the page says when it was not.
+//      Stars who have since LEFT the team count too: games with them were a
+//      different role (Johnson with Trae Young; Reaves with Luka and LeBron).
 //   3. Role floors from THIS season: his lowest minutes, shots and plays used,
-//      a touch below to be safe, ignoring one freak low (a foul-out). Minutes
+//      a touch below to be safe, ignoring games he barely played (a foul-out
+//      or an early exit: minutes under 70% of his usual). Minutes
 //      have no ceiling (overtime). Every game under a floor is set aside: the
 //      record is "when he gets his usual role".
 //   4. Venue: the same sample at tonight's home/away.
@@ -34,13 +37,18 @@ const played = (g) => (g.minutes || 0) > 0;
 const real = (g) => g.seasonType !== "pre" && played(g);
 const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
-// His lowest this season, skipping one freak low (under 70% of the next).
-function lowest(vals) {
-  const s = vals.slice().sort((a, b) => a - b);
-  if (!s.length) return null;
-  if (s.length >= 6 && s[0] < 0.7 * s[1]) return s[1];
-  return s[0];
+// A game he barely played -- a foul-out, an injury exit, a blowout benching --
+// says nothing about his role and is left out of the floors. Judged on
+// minutes alone: a full-minutes night with few shots IS his role going wrong,
+// and skipping it would hide exactly the miss the floors exist to show
+// (Jalen Johnson, Nov 22: 30 minutes, 10 shots, 23 PRA).
+function cutShort(games) {
+  const m = games.map((g) => g.minutes).sort((a, b) => a - b);
+  if (m.length < 5) return () => false;
+  const median = m[Math.floor(m.length / 2)];
+  return (g) => g.minutes < 0.7 * median;
 }
+const lowest = (vals) => (vals.length ? Math.min(...vals) : null);
 
 // players: every player in the pool, with games (eventId, minutes, team, ...).
 export function roleContext({ player, team, players, statusFor, season }) {
@@ -59,8 +67,24 @@ export function roleContext({ player, team, players, statusFor, season }) {
 
   let base = mine;
   const without = [];
+  const departed = [];
   const withs = [];
   const notes = [];
+  // Key players who have left this team since: games with them come out.
+  const gone = players
+    .filter((q) => q.team !== team && q.espnId !== player.espnId)
+    .map((q) => {
+      const here = (q.games || []).filter((g) => real(g) && g.team === team);
+      return { q, n: here.length, mpg: avg(here.map((g) => g.minutes)), ids: new Set(here.map((g) => String(g.eventId))) };
+    })
+    .filter((m) => m.n >= 10 && m.mpg >= WITH_MINUTES)
+    .sort((a, b) => b.mpg - a.mpg);
+  gone.forEach((m) => {
+    const next = base.filter((g) => !m.ids.has(String(g.eventId)));
+    if (next.length === base.length) return;
+    if (next.length >= MIN_SAMPLE_OUT) { base = next; departed.push(m.q.name); }
+    else notes.push(`only ${next.length} games since ${m.q.name} left, so earlier games are counted too`);
+  });
   mates.forEach((m) => {
     const st = statusFor(m.q.espnId);
     if (st === "out" || st === "doubtful") {
@@ -78,7 +102,9 @@ export function roleContext({ player, team, players, statusFor, season }) {
   });
 
   // Floors from this season, in the teammate-adjusted games when there are enough.
-  const floorSrc = thisSeason(base).length >= 5 ? thisSeason(base) : thisSeason(mine);
+  const raw = thisSeason(base).length >= 5 ? thisSeason(base) : thisSeason(mine);
+  const short = cutShort(raw);
+  const floorSrc = raw.filter((g) => !short(g));
   const lo = (f) => lowest(floorSrc.map(f));
   const lm = lo((g) => g.minutes);
   const lf = lo((g) => g.fga || 0);
@@ -92,7 +118,7 @@ export function roleContext({ player, team, players, statusFor, season }) {
   const sample = base.filter(meets);
   const removed = base.filter((g) => !meets(g));
 
-  return { base, sample, removed, floors, without, withs, notes };
+  return { base, sample, removed, floors, without, withs, departed, notes };
 }
 
 // The leg's reading on one line: role-matched, venue, opponent band, removed.

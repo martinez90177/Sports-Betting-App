@@ -87,7 +87,9 @@ export function primaryPlayers(players, team, season, { statusFor } = {}) {
 export const NBA_LADDER = {
   sport: "nba", priced: true, markets: LADDER_MARKETS, priceShort: PRICE_SHORT, priceLong: PRICE_LONG,
   recent: { n: 5, need: 0 }, mid: { n: 10, need: 7 }, seasonMin: SEASON_MIN_GAMES, seasonRate: null,
-  role: { need: 0.85, min: 15, venueNeed: 0.8, venueMin: 8, bandNeed: 0.75, bandMin: 5 },
+  // A rebuilt roster leaves a short role sample (Maxey after George and Oubre
+  // left: 11 games); 10 to 14 games are read at 90%, 15+ at 85%.
+  role: { need: 0.85, min: 15, smallMin: 10, smallNeed: 0.9, venueNeed: 0.8, venueMin: 8, bandNeed: 0.75, bandMin: 5 },
   stressVeto: 0.6,
   played: () => played,
   stress: (games, m, line) => stressTest(games, m.get, line, null),
@@ -167,7 +169,8 @@ function gradeRungs(player, market, rungs, season, cfg, ctx) {
     if (cfg.role && ctx) {
       role = roleRecord(ctx.role, market.get, line, { home: ctx.home, opp: ctx.opp, defRankOf: ctx.defRankOf ? (o) => ctx.defRankOf(market.id, o, player.pos) : null });
       const R = cfg.role;
-      if (role.role.n < R.min) fails.push(`only ${role.role.n} games in his usual role`);
+      if (role.role.n < (R.smallMin ?? R.min)) fails.push(`only ${role.role.n} games in his usual role`);
+      else if (role.role.n < R.min && role.role.rate < R.smallNeed) fails.push(`usual role: ${role.role.hits} of ${role.role.n} (a short sample needs 90%)`);
       else if (role.role.rate < R.need) fails.push(`usual role: ${role.role.hits} of ${role.role.n}`);
       if (role.venue.n >= R.venueMin && role.venue.rate < R.venueNeed) fails.push(`${ctx.home ? "home" : "away"}: ${role.venue.hits} of ${role.venue.n}`);
       if (role.band && role.band.n >= R.bandMin && role.band.rate < R.bandNeed) fails.push(`vs defenses ranked #${role.band.lo}-${role.band.hi}: ${role.band.hits} of ${role.band.n}`);
