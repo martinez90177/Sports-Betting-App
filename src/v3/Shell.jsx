@@ -1,6 +1,7 @@
 import React from "react";
 import PalaceMark from "../PalaceMark.jsx";
 import { NAV_TABS } from "../NavBar.jsx";
+import OddsDisclaimer from "../OddsDisclaimer.jsx";
 
 // The mobile chassis every v3 screen except Player Detail is drawn inside.
 //
@@ -138,6 +139,7 @@ export default function Shell({ page, onNavigate, onOpenSettings, onHome, slipDo
           taking the header and dock with it -- see the note in index.css. */}
       <div className="nsb" style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overscrollBehaviorY: "contain", position: "relative" }}>
         {children}
+        <OddsDisclaimer compact />
       </div>
 
       {slipDock && (

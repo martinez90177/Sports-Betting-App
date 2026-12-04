@@ -49,14 +49,51 @@ function Leg({ leg, n, logoFor, onOpen, sport, cfg }) {
           <img src={logoFor(leg.opp)} alt="" width={16} height={16} />
           <span style={{ whiteSpace: "nowrap" }}>{leg.team === leg.game.home ? "vs" : "@"} {leg.opp} · {timeLabel(leg.game.date)}</span>
         </span>
+        {leg.role ? <RoleStats leg={leg} weakest={weakest} /> : (
         <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           <Stat k={`Last ${cfg.mid.n}`} v={`${leg.l10.hits}/${leg.l10.n}`} tone="var(--pos)" />
           <Stat k="Season" v={`${leg.season.hits}/${leg.season.n}`} tone={leg.season.rate >= 0.9 ? "var(--pos)" : undefined} />
           <Stat k={`Worst of ${cfg.mid.n}`} v={leg.floor} />
           {weakest && <Stat k={weakest.label.replace(/ (nights|games)$/, "")} v={`${weakest.hits}/${weakest.n}`} />}
         </span>
+        )}
       </span>
     </button>
+  );
+}
+
+// NBA legs: the record in his usual role with tonight's teammates, then
+// venue, then this opponent's band, then what the role floors set aside.
+function RoleStats({ leg, weakest }) {
+  const { role, venue, band, removed } = leg.role;
+  const ctx = leg.ctx || {};
+  const f = ctx.floors;
+  const home = leg.team === leg.game.home;
+  const green = (r) => (r != null && r >= 0.9 ? "var(--pos)" : undefined);
+  const who = [
+    ...(ctx.without || []).map((n) => `without ${n}`),
+    ...(ctx.withs || []).map((n) => `with ${n}`),
+  ];
+  return (
+    <span style={{ display: "grid", gap: 6 }}>
+      <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <Stat k="Usual role" v={`${role.hits}/${role.n}`} tone={green(role.rate)} />
+        {venue.n > 0 && <Stat k={home ? "Home" : "Away"} v={`${venue.hits}/${venue.n}`} tone={green(venue.rate)} />}
+        {band && band.n > 0 && <Stat k={`vs D #${band.lo}-${band.hi}`} v={`${band.hits}/${band.n}`} tone={green(band.rate)} />}
+        {role.low != null && <Stat k="Lowest" v={role.low} />}
+        <Stat k={`Last ${leg.l10.n}`} v={`${leg.l10.hits}/${leg.l10.n}`} />
+      </span>
+      {leg.warning && (
+        <span style={{ fontSize: 12, lineHeight: 1.45, color: "var(--amber-ink)" }}>
+          Watch: {leg.warning}. The rest of his record holds; this is how the leg loses.
+        </span>
+      )}
+      <span style={{ fontSize: 12, lineHeight: 1.45, color: "var(--text-2)" }}>
+        {band ? <>{leg.opp} ranks #{band.rank} of {band.of} against his position here (#{band.of} softest). </> : null}
+        {f ? <>Usual role: {f.minutes}+ minutes, {f.fga}+ shots, {f.plays}+ plays used{who.length ? <>, {who.join(", ")}</> : null}. </> : null}
+        {removed.n > 0 ? <>When the role didn&apos;t show up ({removed.n} games) he cleared {removed.hits}.</> : null}
+      </span>
+    </span>
   );
 }
 
@@ -72,7 +109,7 @@ export default function LadderPage({ nba, nfl, onOpenScorecard }) {
   const setSport = (v) => { setSportState(v); try { localStorage.setItem("ladderSport", v); } catch { /* private mode */ } };
   const src = sport === "nfl" ? nfl : nba;
   const cfg = sport === "nfl" ? NFL_LADDER : NBA_LADDER;
-  const { players, season, statusFor, isStarter, logoFor, onOpenProp, dataVersion } = src;
+  const { players, season, statusFor, isStarter, logoFor, onOpenProp, dataVersion, defRankOf } = src;
   const [target, setTarget] = useState(100);
   const [boards, setBoards] = useState(null);
   const [showAll, setShowAll] = useState(false);
@@ -105,7 +142,7 @@ export default function LadderPage({ nba, nfl, onOpenScorecard }) {
   // Keyed on the data version rather than the players array, which the parent
   // rebuilds on every render.
   const pool = useMemo(
-    () => (boards ? ladderCandidates({ players: players(), games, milestonesByEvent: boards, season, statusFor, isStarter, cfg }) : null),
+    () => (boards ? ladderCandidates({ players: players(), games, milestonesByEvent: boards, season, statusFor, isStarter, defRankOf, cfg }) : null),
     [boards, games, season, dataVersion, sport] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const ticket = useMemo(
@@ -136,7 +173,7 @@ export default function LadderPage({ nba, nfl, onOpenScorecard }) {
         <p style={{ fontSize: 13.5, color: "var(--text-2)", lineHeight: 1.5, margin: 0 }}>
           {isNfl
             ? <>Each team&apos;s starting quarterback, lead back and top two targets, on the alt rungs DraftKings has posted. A leg has to clear 4 of the last 5 games, 7 of the last 8 and 80% of the season, with his middle game well over the rung, and pass the stress test: low-volume games, losing big, winning big and a stalled offence.</>
-            : <>Each team&apos;s leading options, on DraftKings alt lines priced {cfg.priceLong} to {cfg.priceShort}. A leg has to clear the last 5 games, 9 of the last 10, 85% of the season and the stress test.</>}
+            : <>Each team&apos;s leading options tonight, on DraftKings alt lines priced {cfg.priceLong} to {cfg.priceShort}. Each player is read in his usual role: games with tonight&apos;s teammates in or out, and at least this season&apos;s lowest minutes, shots and plays. A leg needs 85% of those games, 80% at tonight&apos;s venue, 75% against defenses ranked near tonight&apos;s and 7 of his last 10. The stress test shows how each leg loses, and cuts it only when a test is under 60%.</>}
           {" "}{cfg.priced ? "Strongest legs go in first until the ticket reaches your price." : "Strongest legs go in first."}
         </p>
       </div>
@@ -220,7 +257,10 @@ export default function LadderPage({ nba, nfl, onOpenScorecard }) {
             </div>
           )}
           <span style={{ fontSize: 11.5, color: "var(--dim)", lineHeight: 1.5 }}>
-            Counted from every game each player has played across the last two seasons; the season column is {isNfl ? season : `${season - 1}-${String(season).slice(2)}`} only. Nothing here is a prediction. {pct(cfg.seasonRate)} season and {cfg.mid.need} of {cfg.mid.n} are floors, not promises.
+            {isNfl
+              ? <>Counted from every game each player has played across the last two seasons; the season column is {season} only. Nothing here is a prediction. {pct(cfg.seasonRate)} season and {cfg.mid.need} of {cfg.mid.n} are floors, not promises.</>
+              : <>Counted from his games with his current team over the last two seasons. Usual-role floors come from his lowest this season, a touch lower to be safe, ignoring one freak low. &quot;Plays used&quot; is shots, free-throw trips and turnovers, standing in for usage. Nothing here is a prediction.</>}
+            {" "}Prices are DraftKings&apos; own, as posted.
             {onOpenScorecard && <> <a href="/scorecard" onClick={(e) => { e.preventDefault(); onOpenScorecard(); }} style={{ color: "var(--amber-ink)", fontWeight: 600, textDecoration: "none" }}>See how the method has done →</a></>}
           </span>
         </>

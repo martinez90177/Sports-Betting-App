@@ -47,6 +47,7 @@ import ReadPanel from "./v3/ReadPanel.jsx";
 import PropAnalysis from "./v3/PropAnalysis.jsx";
 import VsDefense from "./v3/VsDefense.jsx";
 import LadderPage from "./LadderPage.jsx";
+import OddsDisclaimer from "./OddsDisclaimer.jsx";
 import { explainMiss } from "./lib/missReason.js";
 import ScorecardPage from "./ScorecardPage.jsx";
 import StressTest from "./v3/StressTest.jsx";
@@ -28206,6 +28207,8 @@ export default function PropLedger() {
               slate: (nbaScheduleCache && nbaScheduleCache.matchups) || [],
               season: currentNBASeason(),
               statusFor: (espnId) => NBA_ROSTER_STATUS[String(espnId)],
+              // Tonight's defense at his position in this market (#30 softest).
+              defRankOf: (market, opp, pos) => getNBADefRank(market, opp, pos),
               logoFor: nbaTeamLogo,
               onOpenProp: (p, market, line) => goToProp("nba", p.id, market, { name: p.name, line }),
             }}
@@ -28355,6 +28358,10 @@ export default function PropLedger() {
           || (!isPhoneShell && (page === "feed" || page === "picks"))
         }
       />
+
+      {/* Where the site's odds come from, at the foot of every desktop page;
+          the phone shell carries its own copy inside its scroll panel. */}
+      {!isPhoneShell && page !== "landing" && <OddsDisclaimer />}
 
       {/* The quick popover, kept alongside the full screen at Alex's ask.
           Built from the same v3 field primitives the screen uses, so a value
