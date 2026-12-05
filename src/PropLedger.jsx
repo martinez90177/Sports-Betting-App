@@ -17950,6 +17950,14 @@ function GameOptionRow({ logoFn, teams, time, label, onClick, indicator, highlig
   );
 }
 
+// A team logo in the game button. Hidden if ESPN has no image for the slug,
+// so a missing logo leaves the abbreviation rather than a broken-image box.
+function CrumbLogo({ src }) {
+  const [ok, setOk] = useState(true);
+  if (!ok || !src) return null;
+  return <img src={src} alt="" width={22} height={22} onError={() => setOk(false)} style={{ objectFit: "contain", flexShrink: 0 }} />;
+}
+
 // Single-game picker for the sport pages, in place of the native <select> with
 // <optgroup>s they used to render. A native select can't show logos or kickoff
 // times -- mobile Safari draws it as a plain text list -- so the same slate that
@@ -18014,6 +18022,7 @@ function GameSelect({ groups, value, onChange, logoFn, compact, emptyLabel, vari
   const currentTeams = current ? teamsOf(current) : null;
 
   const isCrumb = variant === "crumb";
+  const crumbParts = isCrumb && logoFn && triggerLabel ? /^(\S+) @ (\S+)(.*)$/.exec(String(triggerLabel)) : null;
 
   return (
     <div
@@ -18047,9 +18056,26 @@ function GameSelect({ groups, value, onChange, logoFn, compact, emptyLabel, vari
             <img src={logoFn(currentTeams[1])} alt="" width={18} height={18} style={{ objectFit: "contain", borderRadius: "50%", background: "var(--panel)", marginLeft: -5, border: "1.5px solid var(--panel)" }} />
           </span>
         )}
-        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
-          {triggerLabel || (current ? current.label : emptyLabel || "Select a game")}
-        </span>
+        {crumbParts ? (
+          // The player page's game button, with each side's logo beside its
+          // abbreviation (Alex, 2026-12-04: "both teams logos ... next to
+          // their name, dont make it too small"). 22px, the height of the
+          // 15px text line. Every sport's fixture label starts "AWY @ HOME",
+          // and the logos are read off that label rather than the matchup's
+          // rosters so the logo always matches the letters beside it.
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap", minWidth: 0 }}>
+            <CrumbLogo src={logoFn(crumbParts[1])} />
+            {crumbParts[1]}
+            <span style={{ color: "var(--dim)", margin: "0 3px" }}>@</span>
+            <CrumbLogo src={logoFn(crumbParts[2])} />
+            {crumbParts[2]}
+            {crumbParts[3]}
+          </span>
+        ) : (
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
+            {triggerLabel || (current ? current.label : emptyLabel || "Select a game")}
+          </span>
+        )}
         <span className="mono" style={{ fontSize: 10, color: open ? "var(--amber-ink)" : "var(--dim)", flexShrink: 0 }}>▾</span>
       </button>
       {open && (

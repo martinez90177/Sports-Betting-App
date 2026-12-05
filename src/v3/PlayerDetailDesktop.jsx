@@ -5,7 +5,7 @@ import { buildRungs, bookLadder } from "../lib/altLines.js";
 import { useBettingSettings } from "../settings.jsx";
 import { watchGameLabel, watchGameShort } from "../lib/watchGames.js";
 import AgeMark from "./AgeMark.jsx";
-import { STATUS } from "../lib/teamColors.js";
+import { STATUS, TEAM_COLORS_BY_SPORT, hslOfHex } from "../lib/teamColors.js";
 import ValuePlot from "./ValuePlot.jsx";
 import WindowNumber from "./WindowNumber.jsx";
 import SeasonNote from "./SeasonNote.jsx";
@@ -100,6 +100,72 @@ const LADDER_WIDE_MIN = 620;
 //
 // Centring all of them makes it one rule instead of two, which also retires
 // the variant that existed only to opt back out of the default.
+// The markets as a tab strip under the player header (Alex, 2026-12-04, over
+// the old column of rail buttons). Football has seventeen markets and they
+// do not fit, so the strip scrolls sideways and shows ‹ › when there is more
+// past either edge -- the same lesson as the old strip's B12: a strip that
+// cuts off silently reads as the whole list.
+function MarketTabs({ markets }) {
+  const ref = React.useRef(null);
+  const [edge, setEdge] = React.useState({ left: false, right: false });
+  const measure = React.useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    setEdge({ left: el.scrollLeft > 2, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
+  }, []);
+  React.useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const on = el.querySelector('[aria-selected="true"]');
+    if (on && (on.offsetLeft + on.offsetWidth > el.clientWidth || on.offsetLeft < el.scrollLeft)) el.scrollLeft = on.offsetLeft - 24;
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    if (ro) ro.observe(el);
+    return () => { if (ro) ro.disconnect(); };
+  }, [markets.length, measure]);
+  const nudge = (dir) => { if (ref.current) ref.current.scrollBy({ left: dir * 240, behavior: "smooth" }); };
+  const arrow = (dir) => (
+    <button
+      type="button"
+      aria-label={dir < 0 ? "More markets to the left" : "More markets to the right"}
+      onClick={() => nudge(dir)}
+      style={{
+        position: "absolute", top: 0, bottom: 1, [dir < 0 ? "left" : "right"]: 0, width: 34, zIndex: 2,
+        border: "none", cursor: "pointer", color: "var(--text)", fontSize: 18, fontWeight: 600,
+        background: `linear-gradient(${dir < 0 ? "90deg" : "270deg"}, var(--bg) 45%, transparent)`,
+      }}
+    >
+      {dir < 0 ? "‹" : "›"}
+    </button>
+  );
+  return (
+    <div style={{ position: "relative", borderBottom: "1px solid var(--line)" }}>
+      {edge.left && arrow(-1)}
+      <div ref={ref} role="tablist" aria-label="Market" className="nsb" onScroll={measure} style={{ display: "flex", gap: 2, overflowX: "auto" }}>
+        {markets.map((m) => (
+          <div
+            key={m.id}
+            role="tab"
+            aria-selected={!!m.active}
+            tabIndex={0}
+            onClick={m.onPick}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); m.onPick(); } }}
+            style={{
+              flex: "0 0 auto", padding: "10px 14px 11px", cursor: "pointer", whiteSpace: "nowrap",
+              fontFamily: DISPLAY, fontSize: 14, fontWeight: 600,
+              color: m.active ? "var(--text)" : "var(--dim)",
+              borderBottom: `2px solid ${m.active ? "var(--accent)" : "transparent"}`,
+            }}
+          >
+            {m.label}
+          </div>
+        ))}
+      </div>
+      {edge.right && arrow(1)}
+    </div>
+  );
+}
+
 function railPill(on) {
   return {
     minHeight: 34, display: "flex", alignItems: "center", justifyContent: "center",
@@ -545,35 +611,10 @@ export default function PlayerDetailDesktop({
   // ---- left rail: what filters the page -----------------------------------
   const leftRail = (
     <div className="nsb" style={{ borderRight: "1px solid var(--line)", overflowY: "auto", minHeight: 0, padding: "20px 18px 28px", display: "flex", flexDirection: "column", gap: 22 }}>
-      {/* MARKET leads the rail, as frame 1a draws it.
-
-          It spent 2026-09-09 as a horizontal strip above the chart instead --
-          the reasoning being that markets are stepped through while reading
-          rather than set once, and that a quarterback's eight of them pushed
-          WINDOW and SPLITS below the fold. That may still be the better screen,
-          but it is a change to the design rather than a reading of it, and it
-          is what made the page stop looking like v3. It waits in
-          docs/V3_PARKED_CHANGES.md B1/B2 for Alex to call. */}
-      {markets.length > 0 && (
-        <div style={{ flex: "0 0 auto", display: "flex", flexDirection: "column", gap: 9 }}>
-          <span style={railLabel}>MARKET</span>
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {markets.map((m) => (
-              <div
-                key={m.id}
-                role="button"
-                tabIndex={0}
-                onClick={m.onPick}
-                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); m.onPick(); } }}
-                style={railPill(m.active)}
-              >
-                {m.label}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
+      {/* MARKET used to lead this rail as a column of buttons. Alex called the
+          parked B1/B2 question on 2026-12-04, from side-by-side shots of this
+          page: the markets are a tab strip under the player header now (see
+          MarketTabs), and the rail starts with SEASON. */}
       {seasons && seasons.options && seasons.options.length > 0 && (
         <div style={{ flex: "0 0 auto", display: "flex", flexDirection: "column", gap: 9 }}>
           <span style={railLabel}>SEASON</span>
@@ -772,8 +813,28 @@ export default function PlayerDetailDesktop({
     },
   ];
 
+  // The header's wash: this team's two colours behind the game button, the
+  // name and the market tabs, fading out to the right and toward the strip
+  // below. Kept faint (30% / 16%) so the white text over it stays readable.
+  const teamBrand = player && player.team ? (TEAM_COLORS_BY_SPORT[sport] || {})[String(player.team).toUpperCase()] : null;
+  // The more vivid of the two colours leads: a black primary (the Spurs, the
+  // Nets, the Raiders) would otherwise wash the header in nothing.
+  const washPair = teamBrand
+    ? [teamBrand.primary, teamBrand.secondary || teamBrand.primary].sort((x, y) => ((hslOfHex(y) || {}).c || 0) - ((hslOfHex(x) || {}).c || 0))
+    : null;
+  const headerWash = washPair
+    ? `linear-gradient(120deg, color-mix(in srgb, ${washPair[0]} 30%, transparent) 0%, color-mix(in srgb, ${washPair[1]} 16%, transparent) 45%, transparent 80%)`
+    : null;
+
   const centre = (
     <div className="nsb" style={{ overflowY: "auto", minHeight: 0, padding: "26px 26px 40px", display: "flex", flexDirection: "column", gap: 18 }}>
+      {/* The header: game button, player, market tabs -- one block over the
+          team's colours, bled to the column's edges. */}
+      <div style={{ flex: "0 0 auto", position: "relative", margin: "-26px -26px 0", padding: "26px 26px 0" }}>
+      {headerWash && (
+        <div aria-hidden style={{ position: "absolute", inset: 0, zIndex: 0, background: headerWash, pointerEvents: "none", WebkitMaskImage: "linear-gradient(180deg, #000 45%, transparent 100%)", maskImage: "linear-gradient(180deg, #000 45%, transparent 100%)" }} />
+      )}
+      <div style={{ position: "relative", zIndex: 1, display: "flex", flexDirection: "column", gap: 18 }}>
       {crumbSelect ? (
         // The fixture picker inherited the body face, which is 'PP At' -- a
         // monospace, set at heading size and centred over the page. Alex,
@@ -821,7 +882,6 @@ export default function PlayerDetailDesktop({
           -- a rail row's field -- where the pages pass `identity`, which is
           why "Jacksonville Jaguars · quarterback" never appeared beside the
           crest. */}
-      <div style={{ flex: "0 0 auto", display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 18, flexWrap: "wrap", rowGap: 14 }}>
         <div style={{ position: "relative", flex: "0 0 auto" }}>
           {renderAvatar ? renderAvatar(player, 104) : null}
@@ -876,6 +936,10 @@ export default function PlayerDetailDesktop({
         )}
       </div>
 
+      {markets.length > 0 && <MarketTabs markets={markets} />}
+      </div>
+      </div>
+
       {/* The prop, across the full width. `minWidth: 0` on every cell, so the
           strip compresses rather than forcing the track wider than it is --
           grid items default to `min-width: auto`, which is what once let
@@ -883,7 +947,7 @@ export default function PlayerDetailDesktop({
       {/* MATCHUP takes a wider track: it is the one cell with sentences in
           it, and at equal widths it wrapped to four lines beside four cells
           holding one number each. */}
-      <div style={{ display: "grid", gridTemplateColumns: `repeat(${strip.length - 1}, minmax(0, 1fr)) minmax(0, 1.7fr)`, border: "1px solid var(--line)", borderRadius: 10, background: "var(--surface-1)" }}>
+      <div style={{ flex: "0 0 auto", display: "grid", gridTemplateColumns: `repeat(${strip.length - 1}, minmax(0, 1fr)) minmax(0, 1.7fr)`, border: "1px solid var(--line)", borderRadius: 10, background: "var(--surface-1)" }}>
         {strip.map((c, i) => (
           <div key={c.key} style={{ padding: "13px 14px", minWidth: 0, borderRight: i < strip.length - 1 ? "1px solid var(--line)" : "none", display: "flex", flexDirection: "column", gap: 3 }}>
             <span style={cellLabel}>{c.label}</span>
@@ -893,7 +957,6 @@ export default function PlayerDetailDesktop({
             {c.note && <SeasonNote text={c.note} />}
           </div>
         ))}
-      </div>
       </div>
 
       <div style={{ flex: "0 0 auto", border: "1px solid var(--line)", borderRadius: 12, background: "var(--surface-2)", padding: "16px 18px 14px", display: "flex", flexDirection: "column", gap: 12 }}>
